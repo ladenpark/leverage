@@ -72,9 +72,9 @@ export default function App() {
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const wsRef = useRef<WebSocket | null>(null);
 
-  // Symbol Selection (Upbit Exclusive)
-  const exchange = 'UPBIT';
-  const [selectedCoin, setSelectedCoin] = useState<string>('KRW-ETH');
+  // Symbol Selection (Korea Investment)
+  const exchange = 'KOREAINVESTMENT';
+  const [selectedCoin, setSelectedCoin] = useState<string>('TQQQ');
 
   // Bot Parameters
   const [isBotActive, setIsBotActive] = useState<boolean>(false);
@@ -116,11 +116,12 @@ export default function App() {
   const [autoPilotEnabled, setAutoPilotEnabled] = useState<boolean>(true);
   const [marketRegime, setMarketRegime] = useState<'BULL' | 'SIDEWAYS' | 'BEAR'>('SIDEWAYS');
 
-  // API Credentials State (Upbit Exclusive)
-  const [upbitAccess, setUpbitAccess] = useState<string>(() => localStorage.getItem('UPBIT_ACCESS_KEY') || '');
-  const [upbitSecret, setUpbitSecret] = useState<string>(() => localStorage.getItem('UPBIT_SECRET_KEY') || '');
+  // API Credentials State (Korea Investment)
+  const [koreaAppKey, setKoreaAppKey] = useState<string>(() => localStorage.getItem('KOREA_APP_KEY') || '');
+  const [koreaAppSecret, setKoreaAppSecret] = useState<string>(() => localStorage.getItem('KOREA_APP_SECRET') || '');
+  const [koreaAccountNumber, setKoreaAccountNumber] = useState<string>(() => localStorage.getItem('KOREA_ACCOUNT_NUMBER') || '');
   const [apiKeyTestStatus, setApiKeyTestStatus] = useState<string | null>(null);
-  const [hasApiKeys, setHasApiKeys] = useState<{ upbit: boolean }>({ upbit: false });
+  const [hasApiKeys, setHasApiKeys] = useState<{ korea: boolean }>({ korea: false });
 
   // Financial & Market State
   const [balance, setBalance] = useState<number>(10000000.0);
@@ -133,7 +134,7 @@ export default function App() {
   const [realBalances, setRealBalances] = useState<Record<string, number>>({});
   const [nextOrderInfo, setNextOrderInfo] = useState<{
     type: string;
-    budgetKrw: number;
+    budgetUsd: number;
     unitPercent: number;
     scaleMultiplier: number;
     targetPriceLabel: string;
@@ -141,7 +142,7 @@ export default function App() {
       category: 'DIP' | 'BREAKOUT' | 'DCA' | 'PYRAMID' | 'COMPLETED';
       categoryLabel: string;
       type: string;
-      budgetKrw: number;
+      budgetUsd: number;
       unitPercent: number;
       scaleMultiplier: number;
       targetPriceLabel: string;
@@ -282,9 +283,9 @@ export default function App() {
             if (res.success) {
               if (res.balances) setRealBalances(res.balances);
               const assets = res.balances ? Object.keys(res.balances).join(', ') : 'OK';
-              setApiKeyTestStatus(`✅ Upbit API 연결 성공! 실시간 보유 자산 (${assets}) 수신 완료`);
+              setApiKeyTestStatus(`✅ 한국투자 API 연결 성공! 실시간 보유 자산 (${assets}) 수신 완료`);
             } else {
-              setApiKeyTestStatus(`❌ Upbit API 연결 실패: ${res.error}`);
+              setApiKeyTestStatus(`❌ 한국투자 API 연결 실패: ${res.error}`);
             }
           }
         } catch (err) {
@@ -324,7 +325,7 @@ export default function App() {
 
   const handleCoinChange = (newCoin: string) => {
     setSelectedCoin(newCoin);
-    sendWsCommand('UPDATE_CONFIG', { exchange: 'UPBIT', symbol: newCoin });
+    sendWsCommand('UPDATE_CONFIG', { exchange: 'KOREAINVESTMENT', symbol: newCoin });
   };
 
   const handleParamsChange = (newParams: {
@@ -371,29 +372,29 @@ export default function App() {
   };
 
   const handleTestApiKeys = () => {
-    if (!upbitAccess || !upbitSecret) {
-      setApiKeyTestStatus('❌ Upbit Access Key와 Secret Key를 먼저 입력해 주세요.');
+    if (!koreaAppKey || !koreaAppSecret) {
+      setApiKeyTestStatus('❌ App Key와 Secret Key를 먼저 입력해 주세요.');
       return;
     }
-    setApiKeyTestStatus('⏳ Upbit REST API 연결 테스트 중...');
+    setApiKeyTestStatus('⏳ Korea Investment REST API 연결 테스트 중...');
     sendWsCommand('TEST_API_KEYS', {
-      exchange: 'UPBIT',
-      upbitAccessKey: upbitAccess,
-      upbitSecretKey: upbitSecret
+      exchange: 'KOREAINVESTMENT',
+      koreaAppKeyKey: koreaAppKey,
+      koreaAppSecretKey: koreaAppSecret
     });
   };
 
   const handleSaveApiKeys = () => {
     sendWsCommand('SAVE_API_KEYS', {
-      upbitAccessKey: upbitAccess,
-      upbitSecretKey: upbitSecret
+      koreaAppKeyKey: koreaAppKey,
+      koreaAppSecretKey: koreaAppSecret
     });
-    setApiKeyTestStatus('🔑 Upbit API 키가 백엔드에 안전하게 저장되었습니다.');
+    setApiKeyTestStatus('🔑 한국투자 API 키가 백엔드에 안전하게 저장되었습니다.');
   };
 
   const formatPrice = (p: number, symbol = selectedCoin) => {
     if (p === undefined || p === null || isNaN(p)) return '0';
-    return `₩${Math.round(p).toLocaleString('ko-KR')}`;
+    return `${Number(p).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
   };
 
   // Sound effects
@@ -638,23 +639,23 @@ export default function App() {
     return ((calculatedStopLoss - refPrice) / refPrice) * 100;
   }, [calculatedStopLoss, positionAmount, entryPrice, currentPrice]);
 
-  const isKrwCurrency = exchange === 'UPBIT' || selectedCoin.startsWith('KRW-');
+  const isUsdCurrency = exchange === 'KOREAINVESTMENT';
 
   const realTotalEquity = useMemo(() => {
-    if (isKrwCurrency) {
-      const krw = realBalances['KRW'] || 0;
-      const coinKey = selectedCoin.replace('KRW-', '');
+    if (isUsdCurrency) {
+      const usd = realBalances['USD'] || 0;
+      const coinKey = selectedCoin;
       const coinAmount = realBalances[coinKey] || 0;
-      const total = krw + coinAmount * currentPrice;
+      const total = usd + coinAmount * currentPrice;
       return total > 0 ? total : null;
     } else {
       const usdt = realBalances['USDT'] || 0;
-      const coinKey = selectedCoin.split('/')[0] || 'BTC';
+      const coinKey = selectedCoin;
       const coinAmount = realBalances[coinKey] || 0;
       const total = usdt + coinAmount * currentPrice;
       return total > 0 ? total : null;
     }
-  }, [isKrwCurrency, realBalances, selectedCoin, currentPrice]);
+  }, [isUsdCurrency, realBalances, selectedCoin, currentPrice]);
 
   const currentEquity = realTotalEquity !== null
     ? realTotalEquity
@@ -707,7 +708,7 @@ export default function App() {
   };
 
   const requestManualSellConfirm = () => {
-    const coinKey = selectedCoin.replace('KRW-', '');
+    const coinKey = selectedCoin;
     const estTotalValue = positionAmount * currentPrice;
     setTradeConfirmModal({
       type: 'SELL',
@@ -858,17 +859,18 @@ export default function App() {
           </div>
 
           <div className="flex flex-col gap-1 items-end shrink-0">
-            {/* Symbol Selector (Upbit) */}
+            {/* Symbol Selector (Korea Investment) */}
             <select
               value={selectedCoin}
               onChange={(e) => handleCoinChange(e.target.value)}
               className="bg-blue-50 font-bold text-[10px] text-blue-900 px-2 py-1 rounded-lg border border-blue-200 focus:outline-none cursor-pointer w-28 text-center"
             >
-              <option value="KRW-ETH">KRW-ETH</option>
-              <option value="KRW-BTC">KRW-BTC</option>
-              <option value="KRW-SOL">KRW-SOL</option>
-              <option value="KRW-XRP">KRW-XRP</option>
-              <option value="KRW-DOGE">KRW-DOGE</option>
+              
+              <option value="TQQQ">TQQQ (ProShares UltraPro QQQ)</option>
+              <option value="SOXL">SOXL (Direxion Daily Semiconductor Bull 3X)</option>
+              <option value="SPY">SPY (SPDR S&P 500 ETF)</option>
+              <option value="QQQ">QQQ (Invesco QQQ Trust)</option>
+
             </select>
           </div>
         </header>
@@ -1048,7 +1050,7 @@ export default function App() {
                         category: (positionAmount > 0 ? 'DCA' : 'DIP') as any,
                         categoryLabel: positionAmount > 0 ? '하락 시 물타기' : '저점 눌림목 매수',
                         type: positionAmount > 0 ? 'DCA 1차 물타기' : '1차 저점 진입',
-                        budgetKrw: currentEquity * ((orderRatio || 25) / 100),
+                        budgetUsd: currentEquity * ((orderRatio || 25) / 100),
                         unitPercent: orderRatio || 25,
                         scaleMultiplier: 1.0,
                         targetPriceLabel: '하단 밴드 터치 또는 돌파',
@@ -1058,7 +1060,7 @@ export default function App() {
                         category: (positionAmount > 0 ? 'PYRAMID' : 'BREAKOUT') as any,
                         categoryLabel: positionAmount > 0 ? '상승 시 불타기' : '상승 추세 돌파 매수',
                         type: positionAmount > 0 ? '상승 불타기 1차' : '1차 돌파 진입',
-                        budgetKrw: currentEquity * ((orderRatio || 25) / 100),
+                        budgetUsd: currentEquity * ((orderRatio || 25) / 100),
                         unitPercent: orderRatio || 25,
                         scaleMultiplier: 1.0,
                         targetPriceLabel: positionAmount > 0 ? '+1.5% 상승 돌파 시' : '기준선 상향 돌파 시',
@@ -1143,8 +1145,8 @@ export default function App() {
                         <div className={`text-base font-black mono tracking-tight ${
                           isAmber ? 'text-amber-900' : isEmerald ? 'text-emerald-900' : isBlue ? 'text-blue-900' : 'text-indigo-900'
                         }`}>
-                          {currentPage.budgetKrw > 0
-                            ? formatPrice(currentPage.budgetKrw)
+                          {currentPage.budgetUsd > 0
+                            ? formatPrice(currentPage.budgetUsd)
                             : formatPrice(currentEquity * ((orderRatio || 25) / 100))}
                         </div>
                         <div className="text-[10px] text-slate-500 font-medium mt-0.5">
@@ -1844,18 +1846,18 @@ export default function App() {
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <h3 className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
                     <PieChart className="w-4 h-4 text-emerald-600" />
-                    <span>실제 업비트(Upbit) 계좌 보유 자산</span>
+                    <span>실제 한국투자증권 계좌 보유 자산</span>
                   </h3>
                   <span className="text-[10px] text-emerald-600 font-bold bg-emerald-50 px-2 py-0.5 rounded-full">
-                    {hasApiKeys.upbit ? '● 실시간 연동' : '○ API 키 필요'}
+                    {hasApiKeys.korea ? '● 실시간 연동' : '○ API 키 필요'}
                   </span>
                 </div>
 
                 {Object.keys(realBalances).length === 0 ? (
                   <div className="text-center py-4 text-xs text-slate-400">
-                    {hasApiKeys.upbit
+                    {hasApiKeys.korea
                       ? '연동된 계좌의 보유 자산이 없거나 조회 중입니다.'
-                      : '하단에서 Upbit API 키를 등록하면 실제 계좌 잔고가 표시됩니다.'}
+                      : '하단에서 한국투자 API 키를 등록하면 실제 계좌 잔고가 표시됩니다.'}
                   </div>
                 ) : (
                   <div className="space-y-2 text-xs mono">
@@ -1866,7 +1868,7 @@ export default function App() {
                           {asset}
                         </span>
                         <span className="font-bold text-slate-900">
-                          {asset === 'KRW' ? `₩${Math.round(Number(amount)).toLocaleString('ko-KR')}` : `${Number(amount).toLocaleString()} ${asset}`}
+                          {asset === 'USD' ? `$${Number(amount).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2})}` : `${Number(amount).toLocaleString()} ${asset}`}
                         </span>
                       </div>
                     ))}
@@ -1879,7 +1881,7 @@ export default function App() {
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <h3 className="font-bold text-sm text-slate-900 flex items-center gap-1.5">
                     <Key className="w-4 h-4 text-amber-500" />
-                    <span>업비트(Upbit) API 키 설정</span>
+                    <span>한국투자증권 API 키 설정</span>
                   </h3>
                   <span className="text-[10px] text-slate-400 font-mono">AES-256 Encrypted</span>
                 </div>
@@ -1890,33 +1892,41 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Upbit API Keys */}
+                {/* Korea Investment API Keys */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-                    <span>Upbit Access & Secret Keys</span>
-                    <span className={`text-[10px] ${hasApiKeys.upbit ? 'text-emerald-600' : 'text-slate-400'}`}>
-                      {hasApiKeys.upbit ? '● Key Configured' : '○ Not Configured'}
+                    <span>Korea Investment App Key & Secret Key</span>
+                    <span className={`text-[10px] ${hasApiKeys.korea ? 'text-emerald-600' : 'text-slate-400'}`}>
+                      {hasApiKeys.korea ? '● Key Configured' : '○ Not Configured'}
                     </span>
                   </div>
                   <input
                     type="password"
-                    placeholder="Upbit Access Key"
-                    value={upbitAccess}
-                    onChange={(e) => setUpbitAccess(e.target.value)}
+                    placeholder="App Key"
+                    value={koreaAppKey}
+                    onChange={(e) => setKoreaAppKey(e.target.value)}
+                    className="w-full text-xs font-mono px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:border-blue-500"
+                  />
+                  
+                  <input
+                    type="password"
+                    placeholder="App Secret"
+                    value={koreaAppSecret}
+                    onChange={(e) => setKoreaAppSecret(e.target.value)}
                     className="w-full text-xs font-mono px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:border-blue-500"
                   />
                   <input
-                    type="password"
-                    placeholder="Upbit Secret Key"
-                    value={upbitSecret}
-                    onChange={(e) => setUpbitSecret(e.target.value)}
+                    type="text"
+                    placeholder="Account Number (e.g. 12345678-01)"
+                    value={koreaAccountNumber}
+                    onChange={(e) => setKoreaAccountNumber(e.target.value)}
                     className="w-full text-xs font-mono px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:border-blue-500"
                   />
                   <button
                     onClick={handleTestApiKeys}
                     className="w-full py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
                   >
-                    Upbit API 연결 테스트
+                    Korea Investment API 연결 테스트
                   </button>
                 </div>
 

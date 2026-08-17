@@ -20,17 +20,17 @@ export interface RiskEvaluationResult {
   approved: boolean;
   orderRequest?: OrderRequest;
   rejectionReason?: string;
-  calculatedBudgetKrw?: number;
+  calculatedBudgetUsd?: number;
   calculatedVolume?: number;
 }
 
 export class GlobalRiskGovernor {
   private params: BotParams;
   private reservations: Map<string, ExposureReservation> = new Map();
-  public reservedBuyExposureKrw = 0;
+  public reservedBuyExposureUsd = 0;
 
   // Daily Loss Limit / Circuit Breaker
-  private dailyRealizedLossKrw = 0;
+  private dailyRealizedLossUsd = 0;
   private dailyLossResetDate: string = '';
   public circuitBreakerTriggered = false;
 
@@ -49,34 +49,34 @@ export class GlobalRiskGovernor {
    * Records a realized loss for daily tracking. Call this from ATREngine on every losing trade.
    * Positive value = loss amount (absolute), negative values are ignored (profits).
    */
-  public recordDailyLoss(lossAmountKrw: number, totalCapitalKrw: number): { circuitBroken: boolean } {
+  public recordDailyLoss(lossAmountUsd: number, totalCapitalUsd: number): { circuitBroken: boolean } {
     // Auto-reset at day boundary (KST)
     const today = this.getTodayKST();
     if (today !== this.dailyLossResetDate) {
-      this.dailyRealizedLossKrw = 0;
+      this.dailyRealizedLossUsd = 0;
       this.dailyLossResetDate = today;
       this.circuitBreakerTriggered = false;
       console.log(`[GlobalRiskGovernor] 📅 Daily loss counter reset for ${today}`);
     }
 
-    if (lossAmountKrw <= 0) return { circuitBroken: false };
+    if (lossAmountUsd <= 0) return { circuitBroken: false };
 
-    this.dailyRealizedLossKrw += lossAmountKrw;
+    this.dailyRealizedLossUsd += lossAmountUsd;
     const maxLossPercent = this.params.dailyMaxLossPercent || 5;
-    const maxLossKrw = totalCapitalKrw * (maxLossPercent / 100);
+    const maxLossUsd = totalCapitalUsd * (maxLossPercent / 100);
 
-    console.log(`[GlobalRiskGovernor] 📉 Daily realized loss: ₩${Math.round(this.dailyRealizedLossKrw).toLocaleString()} / ₩${Math.round(maxLossKrw).toLocaleString()} (${maxLossPercent}% limit)`);
+    console.log(`[GlobalRiskGovernor] 📉 Daily realized loss: $${Math.round(this.dailyRealizedLossUsd).toLocaleString()} / $${Math.round(maxLossUsd).toLocaleString()} (${maxLossPercent}% limit)`);
 
-    if (this.dailyRealizedLossKrw >= maxLossKrw) {
+    if (this.dailyRealizedLossUsd >= maxLossUsd) {
       this.circuitBreakerTriggered = true;
-      console.error(`[GlobalRiskGovernor] 🚨 CIRCUIT BREAKER TRIGGERED! Daily loss ₩${Math.round(this.dailyRealizedLossKrw).toLocaleString()} exceeds ${maxLossPercent}% limit (₩${Math.round(maxLossKrw).toLocaleString()})`);
+      console.error(`[GlobalRiskGovernor] 🚨 CIRCUIT BREAKER TRIGGERED! Daily loss $${Math.round(this.dailyRealizedLossUsd).toLocaleString()} exceeds ${maxLossPercent}% limit ($${Math.round(maxLossUsd).toLocaleString()})`);
       return { circuitBroken: true };
     }
     return { circuitBroken: false };
   }
 
-  public getDailyLossStatus(): { dailyLossKrw: number; circuitBroken: boolean } {
-    return { dailyLossKrw: this.dailyRealizedLossKrw, circuitBroken: this.circuitBreakerTriggered };
+  public getDailyLossStatus(): { dailyLossUsd: number; circuitBroken: boolean } {
+    return { dailyLossUsd: this.dailyRealizedLossUsd, circuitBroken: this.circuitBreakerTriggered };
   }
 
   public setParams(newParams: BotParams) {
@@ -87,48 +87,48 @@ export class GlobalRiskGovernor {
    * Calculates Global Exposure & Capital Limits with Atomic Pending Buy Reservations
    */
   public calculateExposureLimits(
-    actualKrwBalance: number,
+    actualUsdBalance: number,
     realCoinQuantity: number,
     currentPrice: number,
-    externalPendingExposureKrw = 0
+    externalPendingExposureUsd = 0
   ): ExposureLimits {
-    const coinValueKrw = realCoinQuantity * currentPrice;
-    const totalCapitalKrw = actualKrwBalance + coinValueKrw;
+    const coinValueUsd = realCoinQuantity * currentPrice;
+    const totalCapitalUsd = actualUsdBalance + coinValueUsd;
     const maxExposureRatio = (this.params.maxExposurePercent || 85) / 100;
-    const maxPositionAmountKrw = totalCapitalKrw * maxExposureRatio;
-    const currentExposureKrw = coinValueKrw;
+    const maxPositionAmountUsd = totalCapitalUsd * maxExposureRatio;
+    const currentExposureUsd = coinValueUsd;
 
-    const totalPendingExposureKrw = this.reservedBuyExposureKrw + externalPendingExposureKrw;
-    const remainingAllowableExposureKrw = Math.max(
+    const totalPendingExposureUsd = this.reservedBuyExposureUsd + externalPendingExposureUsd;
+    const remainingAllowableExposureUsd = Math.max(
       0,
-      maxPositionAmountKrw - (currentExposureKrw + totalPendingExposureKrw)
+      maxPositionAmountUsd - (currentExposureUsd + totalPendingExposureUsd)
     );
 
     return {
-      totalCapitalKrw,
+      totalCapitalUsd,
       maxExposureRatio,
-      maxPositionAmountKrw,
-      currentExposureKrw,
-      pendingExposureKrw: totalPendingExposureKrw,
-      remainingAllowableExposureKrw
+      maxPositionAmountUsd,
+      currentExposureUsd,
+      pendingExposureUsd: totalPendingExposureUsd,
+      remainingAllowableExposureUsd
     };
   }
 
   /**
    * Atomically reserve buying exposure prior to submitting an order.
    */
-  public reserveExposure(clientOrderId: string, amountKrw: number): boolean {
+  public reserveExposure(clientOrderId: string, amountUsd: number): boolean {
     const reservation: ExposureReservation = {
       id: `RES_${Date.now()}_${Math.random().toString(36).substring(7)}`,
       clientOrderId,
-      amountKrw,
+      amountUsd,
       createdAt: Date.now(),
       status: 'RESERVED'
     };
     this.reservations.set(clientOrderId, reservation);
     this.recalculateReservedExposure();
     this.saveReservations();
-    console.log(`[GlobalRiskGovernor] 🔒 Atomically RESERVED ₩${Math.round(amountKrw).toLocaleString()} for ${clientOrderId}. Total Reserved: ₩${Math.round(this.reservedBuyExposureKrw).toLocaleString()}`);
+    console.log(`[GlobalRiskGovernor] 🔒 Atomically RESERVED $${Math.round(amountUsd).toLocaleString()} for ${clientOrderId}. Total Reserved: $${Math.round(this.reservedBuyExposureUsd).toLocaleString()}`);
     return true;
   }
 
@@ -162,10 +162,10 @@ export class GlobalRiskGovernor {
     let total = 0;
     for (const res of this.reservations.values()) {
       if (res.status === 'RESERVED') {
-        total += res.amountKrw;
+        total += res.amountUsd;
       }
     }
-    this.reservedBuyExposureKrw = total;
+    this.reservedBuyExposureUsd = total;
   }
 
   /**
@@ -177,11 +177,11 @@ export class GlobalRiskGovernor {
     signal: Signal,
     botState: BotLifecycleState,
     marketState: MarketDataState,
-    actualKrwBalance: number,
+    actualUsdBalance: number,
     position: PositionSnapshot,
     currentPrice: number,
     pendingOrdersInput: number | OrderRecord[] = 0,
-    pendingOrdersAmountKrw = 0
+    pendingOrdersAmountUsd = 0
   ): RiskEvaluationResult {
     const pendingOrders: OrderRecord[] = Array.isArray(pendingOrdersInput) ? pendingOrdersInput : [];
     const pendingOrdersCount = Array.isArray(pendingOrdersInput) ? pendingOrdersInput.length : pendingOrdersInput;
@@ -216,7 +216,7 @@ export class GlobalRiskGovernor {
       }
     } else {
       // For BUYs and other normal signals: strictly block if ANY order is pending or exposure is reserved
-      if (pendingOrdersCount > 0 || this.reservedBuyExposureKrw > 0) {
+      if (pendingOrdersCount > 0 || this.reservedBuyExposureUsd > 0) {
         return {
           approved: false,
           rejectionReason: `[Risk Block] Active order is currently pending execution (Collision strictly blocked).`
@@ -237,17 +237,17 @@ export class GlobalRiskGovernor {
     // 5. Handle SELL Signals
     if (signal.type === 'TRAILING_STOP_EXIT') {
       const TRAILING_PARTIAL_RATIO = 0.5; // 한 번에 보유 물량의 50%만 익절
-      const DUST_GUARD_KRW = 10000; // 업비트 최소 주문(5,000원)보다 여유 있게 설정한 안전 버퍼
+      const DUST_GUARD_USD = 10000; // 업비트 최소 주문(5,000원)보다 여유 있게 설정한 안전 버퍼
 
       if (position.amount <= 0) {
         return { approved: false, rejectionReason: `[Risk Block] No coin position available for trailing take-profit.` };
       }
 
       let volume = Number((position.amount * TRAILING_PARTIAL_RATIO).toFixed(6));
-      const remainingValueKrw = (position.amount - volume) * currentPrice;
+      const remainingValueUsd = (position.amount - volume) * currentPrice;
 
       // 부분 매도 후 남는 물량이 더스트 수준이면, 어차피 다음 사이클에서 또 팔아야 하니 그냥 전량 매도
-      if (remainingValueKrw < DUST_GUARD_KRW) {
+      if (remainingValueUsd < DUST_GUARD_USD) {
         volume = position.amount;
       }
 
@@ -331,12 +331,12 @@ export class GlobalRiskGovernor {
       signal.type === 'PYRAMID_BUY' ||
       signal.type === 'REENTRY_BUY'
     ) {
-      const limits = this.calculateExposureLimits(actualKrwBalance, position.amount, currentPrice, pendingOrdersAmountKrw);
+      const limits = this.calculateExposureLimits(actualUsdBalance, position.amount, currentPrice, pendingOrdersAmountUsd);
 
-      if (limits.remainingAllowableExposureKrw < 5000) {
+      if (limits.remainingAllowableExposureUsd < currentPrice) {
         return {
           approved: false,
-          rejectionReason: `[Risk Block] Global Max Position Exposure reached (Max: ₩${Math.round(limits.maxPositionAmountKrw).toLocaleString()}, Current + Pending: ₩${Math.round(limits.currentExposureKrw + limits.pendingExposureKrw).toLocaleString()}).`
+          rejectionReason: `[Risk Block] Global Max Position Exposure reached (Max: $${Math.round(limits.maxPositionAmountUsd).toLocaleString()}, Current + Pending: $${Math.round(limits.currentExposureUsd + limits.pendingExposureUsd).toLocaleString()}).`
         };
       }
 
@@ -345,7 +345,7 @@ export class GlobalRiskGovernor {
       const effectiveOrderRatio = (this.params.autoPilotEnabled && typeof dynamicRatio === 'number' && dynamicRatio > 0)
         ? dynamicRatio / 100
         : (this.params.orderRatio || 25) / 100;
-      let targetBudget = limits.totalCapitalKrw * effectiveOrderRatio;
+      let targetBudget = limits.totalCapitalUsd * effectiveOrderRatio;
 
       if (signal.type === 'DCA_BUY') {
         const nextSlot = position.dcaSlots.find((s) => s.status === 'AVAILABLE');
@@ -353,25 +353,28 @@ export class GlobalRiskGovernor {
         targetBudget *= scale;
       }
 
-      // Strict Clamp: Never exceed actual available KRW or Global Max Exposure limit
-      const finalBudget = Math.min(targetBudget, actualKrwBalance * 0.98, limits.remainingAllowableExposureKrw);
+      // Strict Clamp: Never exceed actual available USD or Global Max Exposure limit
+      const finalBudget = Math.min(targetBudget, actualUsdBalance * 0.98, limits.remainingAllowableExposureUsd);
 
-      if (finalBudget < 5000) {
-        return { approved: false, rejectionReason: `[Risk Block] Available budget (₩${Math.round(finalBudget).toLocaleString()}) is below Upbit minimum order amount (₩5,000).` };
+      // Whole share calculation
+      const calculatedShares = Math.floor(finalBudget / currentPrice);
+
+      if (calculatedShares < 1) {
+        return { approved: false, rejectionReason: `[Risk Block] Available budget ($${Math.round(finalBudget).toLocaleString()}) is below 1 share price ($${currentPrice.toFixed(2)}). Order skipped.` };
       }
 
       const clientOrderId = `ORD_${signal.type}_${Date.now()}_${Math.random().toString(36).substring(7)}`;
 
       return {
         approved: true,
-        calculatedBudgetKrw: finalBudget,
+        calculatedBudgetUsd: finalBudget, // keep for logging/tests
         orderRequest: {
           clientOrderId,
           signalId: signal.id,
           signalType: signal.type,
           symbol: signal.symbol,
           side: 'BUY',
-          requestedAmountKrw: Math.floor(finalBudget),
+          requestedVolume: calculatedShares,
           reason: signal.reason,
           createdAt: Date.now()
         }
@@ -394,7 +397,7 @@ export class GlobalRiskGovernor {
           this.reservations.set(r.clientOrderId, r);
         });
         this.recalculateReservedExposure();
-        console.log(`[GlobalRiskGovernor] Exposure Reservations restored: ₩${Math.round(this.reservedBuyExposureKrw).toLocaleString()}`);
+        console.log(`[GlobalRiskGovernor] Exposure Reservations restored: $${Math.round(this.reservedBuyExposureUsd).toLocaleString()}`);
       }
     } catch (e) {
       console.error('[GlobalRiskGovernor] Failed to load exposure reservations:', e);

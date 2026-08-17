@@ -13,7 +13,7 @@ import { ATRStrategyCore } from './atrStrategyCore';
 import { GlobalRiskGovernor } from '../risk/globalRiskGovernor';
 import { PositionManager } from '../position/positionManager';
 import { OrderManager } from '../orders/orderManager';
-import { UpbitClient } from '../exchanges/upbit';
+import { KoreaInvestmentClient } from '../exchanges/koreainvestment';
 import { ApiGateway } from '../gateway/apiGateway';
 import { roundDownToTick } from '../utils/priceUtils';
 
@@ -25,7 +25,7 @@ export class ATREngine {
   private riskGovernor: GlobalRiskGovernor;
   public positionManager: PositionManager;
   public orderManager: OrderManager;
-  private upbitClient: UpbitClient;
+  private kiClient: KoreaInvestmentClient;
   private apiGateway: ApiGateway;
 
   // Bot Lifecycle State
@@ -37,44 +37,44 @@ export class ATREngine {
     orderRatio: 20,
     stopLossMultiplier: 2.0,
     isBotActive: false,
-    exchange: 'UPBIT',
-    symbol: 'KRW-ETH',
+    exchange: 'KOREAINVESTMENT',
+    symbol: 'TQQQ',
     maxExposurePercent: 85,
     dcaEnabled: true,
     maxSafetyOrders: 3,
-    safetyOrderStepPercent: 2.0,
+    safetyOrderStepPercent: 6.0,
     safetyOrderVolumeScale: 1.2,
     trailingStopEnabled: true,
-    trailingCallbackPercent: 0.8,
+    trailingCallbackPercent: 3.0,
     pyramidingEnabled: true,
     maxPyramidingOrders: 2,
-    pyramidingStepPercent: 1.5,
+    pyramidingStepPercent: 3.0,
     partialLossCutEnabled: true,
     partialLossCutPercent: 40,
-    partialLossCutThreshold: 4.5,
+    partialLossCutThreshold: 6.0,
     trendAwareCutEnabled: true,
-    trendDropSpeedThreshold: 1.8,
+    trendDropSpeedThreshold: 3.0,
     trendDropWindowSeconds: 3,
     cooldownSecondsAfterCut: 60,
     autoPilotEnabled: true,
     breakoutEntryEnabled: true,
     dryRunMode: false,
-    dailyMaxLossPercent: 5
+    dailyMaxLossPercent: 15
   };
 
   // Higher Timeframe (15m) Trend State for Whipsaw Filtering
   private higherTfTrend: { trend: 'BULL' | 'SIDEWAYS' | 'BEAR'; htfSlope: number } = { trend: 'SIDEWAYS', htfSlope: 0 };
 
   // Live Metrics
-  public currentPrice = 2650000.0;
-  public atrValue = 35000.0;
-  public baselineValue = 2650000.0;
+  public currentPrice = 75.0;
+  public atrValue = 1.5;
+  public baselineValue = 75.0;
   public marketRegime: 'BULL' | 'SIDEWAYS' | 'BEAR' = 'SIDEWAYS';
   public totalRealizedPnl = 0;
   public totalTrades = 0;
   public winTrades = 0;
 
-  public actualKrwBalance = 0;
+  public actualUsdBalance = 0;
   public realBalances: Record<string, number> = {};
   public initialBalance = 0;
 
@@ -89,7 +89,7 @@ export class ATREngine {
   constructor(broadcastCallback?: (payload: any) => void) {
     this.broadcastCallback = broadcastCallback;
     this.secretManager = SecretManager.getInstance();
-    this.upbitClient = new UpbitClient();
+    this.kiClient = new KoreaInvestmentClient();
     this.apiGateway = ApiGateway.getInstance();
 
     this.strategyCore = new ATRStrategyCore();
@@ -143,15 +143,15 @@ export class ATREngine {
     console.log('[ATREngine] 🔄 Starting complete startup state reconciliation...');
     try {
       const keys = this.secretManager.getKeys();
-      if (keys.upbitAccessKey && keys.upbitSecretKey) {
+      if (keys.koreaAppKey && keys.koreaAppSecret) {
         // 1. Reconcile Pending Orders from disk against Upbit Exchange
-        await this.orderManager.reconcilePendingOrdersOnStartup(keys, 'UPBIT', this.params.symbol);
+        await this.orderManager.reconcilePendingOrdersOnStartup(keys, 'KOREAINVESTMENT', this.params.symbol);
 
         // 2. Sync Real Account Balances
         await this.fetchRealAccountBalance();
 
         // 3. Query Open Orders on Exchange
-        const openRes = await this.upbitClient.getOpenOrders(keys.upbitAccessKey, keys.upbitSecretKey, this.params.symbol);
+        const openRes = await this.kiClient.getOpenOrders(keys.koreaAppKey, keys.koreaAppSecret, this.params.symbol);
         if (openRes.success && Array.isArray(openRes.orders)) {
           console.log(`[ATREngine] 📋 Exchange active open orders: ${openRes.orders.length}`);
         }
@@ -207,10 +207,63 @@ export class ATREngine {
   }
 
   /**
+   * Check if the current time is within the US Market gap protection window
+   * (First 15 mins: 09:30 AM - 09:44:59 AM New York Time)
+   */
+  private isGapProtectionTime(timestamp: number): boolean {
+    const d = new Date(timestamp);
+    
+    // Convert to New York time strings for Hour and Minute
+    // This automatically handles EST (UTC-5) and EDT (UTC-4)
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York',
+      hour: 'numeric',
+      minute: 'numeric',
+      hour12: false
+    });
+    
+    const parts = formatter.formatToParts(d);
+    let nyHour = 0;
+    let nyMinute = 0;
+    
+    for (const part of parts) {
+      if (part.type === 'hour') nyHour = parseInt(part.value, 10);
+      if (part.type === 'minute') nyMinute = parseInt(part.value, 10);
+    }
+    
+    // Check if it's between 09:30 and 09:44
+    if (nyHour === 9 && nyMinute >= 30 && nyMinute < 45) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Main Market Tick Dispatcher & Deterministic Decision Loop
    */
   public async handleMarketTick(price: number, timestamp: number) {
     this.currentPrice = price;
+
+    // ── US Market Gap Protection ──
+    const isGapTime = this.isGapProtectionTime(timestamp);
+    if (isGapTime && this.botState === 'RUNNING') {
+      console.log('[ATREngine] ⏸️ US Market Gap Protection: Pausing trading for the first 15 minutes.');
+      this.botState = 'PAUSED';
+      this.addLog({
+        type: 'SYSTEM',
+        price,
+        reason: '⏸️ 시장 개장 직후 15분 갭(Gap) 방어를 위해 매매를 일시 정지합니다.'
+      });
+      return;
+    } else if (!isGapTime && this.botState === 'PAUSED' && this.params.isBotActive) {
+      console.log('[ATREngine] ▶️ US Market Gap Protection ended: Resuming trading.');
+      this.botState = 'RUNNING';
+      this.addLog({
+        type: 'SYSTEM',
+        price,
+        reason: '▶️ 갭(Gap) 방어 시간 종료: 매매를 재개합니다.'
+      });
+    }
 
     // Update ATR baseline & bands
     const effectiveAtr = this.atrValue;
@@ -281,7 +334,7 @@ export class ATREngine {
         topSignal,
         this.botState,
         this.marketManager.marketState,
-        this.actualKrwBalance,
+        this.actualUsdBalance,
         position,
         price,
         this.orderManager.getPendingOrders(),
@@ -301,7 +354,7 @@ export class ATREngine {
         // DRY-RUN MODE: Simulate fill without touching exchange
         if (this.params.dryRunMode) {
           const dryVolume = riskResult.orderRequest.side === 'BUY'
-            ? (riskResult.orderRequest.requestedAmountKrw || 0) / price
+            ? (riskResult.orderRequest.requestedAmountUsd || 0) / price
             : (riskResult.orderRequest.requestedVolume || 0);
           const dryRecord = {
             clientOrderId,
@@ -309,11 +362,11 @@ export class ATREngine {
             status: 'FILLED',
             filledVolume: dryVolume,
             avgFillPrice: price,
-            requestedBudgetOrVolume: riskResult.orderRequest.requestedAmountKrw || riskResult.orderRequest.requestedVolume || 0,
+            requestedBudgetOrVolume: riskResult.orderRequest.requestedAmountUsd || riskResult.orderRequest.requestedVolume || 0,
             reason: riskResult.orderRequest.reason,
             side: riskResult.orderRequest.side
           };
-          console.log(`[ATREngine] 🏷️ DRY-RUN: Simulated ${riskResult.orderRequest.side} ${dryVolume.toFixed(6)} @ ₩${Math.round(price).toLocaleString()}`);
+          console.log(`[ATREngine] 🏷️ DRY-RUN: Simulated ${riskResult.orderRequest.side} ${dryVolume.toFixed(6)} @ $${Math.round(price).toLocaleString()}`);
           this.handleOrderFilled(topSignal.type, dryRecord, price);
         } else {
           // 3. Execute Order via OrderManager (OrderManager autonomously manages reserve/commit/release lifecycle)
@@ -394,7 +447,7 @@ export class ATREngine {
         price: fillPrice,
         amount: effectiveVolume,
         exchange: this.params.exchange,
-        reason: `${record.reason} [체결: ${effectiveVolume.toFixed(6)} @ ₩${Math.round(fillPrice).toLocaleString()}]`
+        reason: `${record.reason} [체결: ${effectiveVolume.toFixed(6)} @ $${Math.round(fillPrice).toLocaleString()}]`
       });
     } else if (signalType === 'DCA_BUY') {
       if (isIncremental) {
@@ -409,7 +462,7 @@ export class ATREngine {
         price: fillPrice,
         amount: effectiveVolume,
         exchange: this.params.exchange,
-        reason: `${record.reason} [체결: ${effectiveVolume.toFixed(6)} @ ₩${Math.round(fillPrice).toLocaleString()}]`
+        reason: `${record.reason} [체결: ${effectiveVolume.toFixed(6)} @ $${Math.round(fillPrice).toLocaleString()}]`
       });
     } else if (signalType === 'PYRAMID_BUY') {
       if (isIncremental) {
@@ -423,7 +476,7 @@ export class ATREngine {
         price: fillPrice,
         amount: effectiveVolume,
         exchange: this.params.exchange,
-        reason: `${record.reason} [체결: ${effectiveVolume.toFixed(6)} @ ₩${Math.round(fillPrice).toLocaleString()}]`
+        reason: `${record.reason} [체결: ${effectiveVolume.toFixed(6)} @ $${Math.round(fillPrice).toLocaleString()}]`
       });
     } else if (signalType === 'PARTIAL_LOSS_CUT') {
       const cutVolume = effectiveVolume;
@@ -447,7 +500,7 @@ export class ATREngine {
         pnl,
         pnlPercent,
         exchange: this.params.exchange,
-        reason: `${record.reason} [실제체결: ${cutVolume.toFixed(6)} @ ₩${Math.round(fillPrice).toLocaleString()}]`
+        reason: `${record.reason} [실제체결: ${cutVolume.toFixed(6)} @ $${Math.round(fillPrice).toLocaleString()}]`
       });
     } else if (signalType === 'EMERGENCY_TREND_CUT') {
       const cutVolume = effectiveVolume;
@@ -471,7 +524,7 @@ export class ATREngine {
         pnl,
         pnlPercent,
         exchange: this.params.exchange,
-        reason: `${record.reason} [실제체결: ${cutVolume.toFixed(6)} @ ₩${Math.round(fillPrice).toLocaleString()}]`
+        reason: `${record.reason} [실제체결: ${cutVolume.toFixed(6)} @ $${Math.round(fillPrice).toLocaleString()}]`
       });
     } else if (signalType === 'TRAILING_STOP_EXIT') {
       const sellVolume = effectiveVolume;
@@ -498,7 +551,7 @@ export class ATREngine {
         pnl,
         pnlPercent,
         exchange: this.params.exchange,
-        reason: `${record.reason} [${isFullExit ? '전량' : '부분'}체결: ${sellVolume.toFixed(6)} @ ₩${Math.round(fillPrice).toLocaleString()}]`
+        reason: `${record.reason} [${isFullExit ? '전량' : '부분'}체결: ${sellVolume.toFixed(6)} @ $${Math.round(fillPrice).toLocaleString()}]`
       });
     } else if (
       signalType === 'ABSOLUTE_STOP_EXIT' ||
@@ -531,13 +584,13 @@ export class ATREngine {
         pnl,
         pnlPercent,
         exchange: this.params.exchange,
-        reason: `${record.reason} [실제체결: ${sellVolume.toFixed(6)} @ ₩${Math.round(fillPrice).toLocaleString()}]`
+        reason: `${record.reason} [실제체결: ${sellVolume.toFixed(6)} @ $${Math.round(fillPrice).toLocaleString()}]`
       });
     }
 
     // ── Record daily loss for Circuit Breaker ──
     // Sum up total capital for threshold calculation
-    const totalCap = this.actualKrwBalance + (this.positionManager.getSnapshot().amount * this.currentPrice);
+    const totalCap = this.actualUsdBalance + (this.positionManager.getSnapshot().amount * this.currentPrice);
     if (this.totalRealizedPnl < 0) {
       // Only track realized losses (positive lossAmount = how much was lost)
       // We pass the absolute loss from this specific trade, not the cumulative
@@ -581,7 +634,7 @@ export class ATREngine {
   public async refreshAtrFromExchange() {
     try {
       // 1. Fetch 1-minute candles for immediate ATR & Baseline calculation
-      const candles = await this.upbitClient.fetchCandles(this.params.symbol, 20, 'minutes/1');
+      const candles = await this.kiClient.fetchCandles(this.params.symbol, 20, 'minutes/1');
       if (candles && candles.length >= 14) {
         let trSum = 0;
         for (let i = 1; i < candles.length; i++) {
@@ -596,12 +649,12 @@ export class ATREngine {
           this.atrValue = calculatedAtr;
           const sumClose = candles.reduce((acc, c) => acc + c.trade_price, 0);
           this.baselineValue = Math.round(sumClose / candles.length);
-          console.log(`[ATREngine] 📊 Recalculated Dynamic ATR (1m): ₩${this.atrValue.toLocaleString()} (Baseline: ₩${this.baselineValue.toLocaleString()})`);
+          console.log(`[ATREngine] 📊 Recalculated Dynamic ATR (1m): $${this.atrValue.toLocaleString()} (Baseline: $${this.baselineValue.toLocaleString()})`);
         }
       }
 
       // 2. Fetch 15-minute candles for Higher Timeframe trend confluence
-      const htfCandles = await this.upbitClient.fetchCandles(this.params.symbol, 20, 'minutes/15');
+      const htfCandles = await this.kiClient.fetchCandles(this.params.symbol, 20, 'minutes/15');
       if (htfCandles && htfCandles.length >= 10) {
         const htfCloses = htfCandles.map((c) => c.trade_price);
         const fastHtf = htfCloses.slice(-3).reduce((a, b) => a + b, 0) / 3;
@@ -627,7 +680,7 @@ export class ATREngine {
     const position = this.positionManager.getSnapshot();
     const keys = this.secretManager.getKeys();
     const exposure = this.riskGovernor.calculateExposureLimits(
-      this.actualKrwBalance,
+      this.actualUsdBalance,
       position.amount,
       this.currentPrice,
       0
@@ -635,7 +688,7 @@ export class ATREngine {
 
     if (side === 'BUY') {
       const isAdditional = position.amount > 0 && position.state !== 'FLAT';
-      let targetBudget = exposure.totalCapitalKrw * ((this.params.orderRatio || 25) / 100);
+      let targetBudget = exposure.totalCapitalUsd * ((this.params.orderRatio || 25) / 100);
 
       if (isAdditional) {
         const nextSlot = position.dcaSlots.find((s) => s.status === 'AVAILABLE');
@@ -645,15 +698,15 @@ export class ATREngine {
 
       const budget = Math.floor(Math.min(
         targetBudget,
-        this.actualKrwBalance * 0.98,
-        exposure.remainingAllowableExposureKrw
+        this.actualUsdBalance * 0.98,
+        exposure.remainingAllowableExposureUsd
       ));
 
-      if (budget < 5000) {
+      if (budget < 5) {
         this.addLog({
           type: 'SYSTEM',
           price: this.currentPrice,
-          reason: `❌ 수동 매수 실패: 주문 가능 예산(₩${budget.toLocaleString()})이 업비트 최소 금액(₩5,000) 미만이거나 잔고가 부족합니다.`
+          reason: `❌ 수동 매수 실패: 주문 가능 예산($${budget.toLocaleString()})이 업비트 최소 금액($5,000) 미만이거나 잔고가 부족합니다.`
         });
         return;
       }
@@ -664,8 +717,8 @@ export class ATREngine {
         signalId: `SIG_MANUAL_${Date.now()}`,
         symbol: this.params.symbol,
         side: 'BUY' as const,
-        requestedAmountKrw: budget,
-        reason: `[수동 매수] 사용자 직접 매수 (${isAdditional ? '추가 매수' : '1차 진입'}, ₩${budget.toLocaleString()})`,
+        requestedAmountUsd: budget,
+        reason: `[수동 매수] 사용자 직접 매수 (${isAdditional ? '추가 매수' : '1차 진입'}, $${budget.toLocaleString()})`,
         createdAt: Date.now()
       };
 
@@ -707,16 +760,16 @@ export class ATREngine {
   public async fetchRealAccountBalance() {
     try {
       const keys = this.secretManager.getKeys();
-      if (this.params.exchange === 'UPBIT' && keys.upbitAccessKey && keys.upbitSecretKey) {
+      if (this.params.exchange === 'KOREAINVESTMENT' && keys.koreaAppKey && keys.koreaAppSecret) {
         const res = await this.apiGateway.enqueue(3, async () => {
-          return await this.upbitClient.getAccountBalance(keys.upbitAccessKey!, keys.upbitSecretKey!);
+          return await this.kiClient.getAccountBalance(keys.koreaAppKey!, keys.koreaAppSecret!, keys.koreaAccountNumber || '00000000-01');
         });
 
         if (res.success && res.balances) {
           this.realBalances = res.balances;
-          const krw = this.realBalances['KRW'] || 0;
-          this.actualKrwBalance = krw;
-          const coinKey = this.params.symbol.replace('KRW-', '');
+          const krw = this.realBalances['USD'] || 0;
+          this.actualUsdBalance = krw;
+          const coinKey = this.params.symbol;
           const realCoinQty = this.realBalances[coinKey] || 0;
           const authoritativeAvgPrice = res.avgBuyPrices ? res.avgBuyPrices[coinKey] : null;
 
@@ -800,7 +853,7 @@ export class ATREngine {
     const pos = this.positionManager.getSnapshot();
     const masked = this.secretManager.getMaskedStatus();
     const exposure = this.riskGovernor.calculateExposureLimits(
-      this.actualKrwBalance,
+      this.actualUsdBalance,
       pos.amount,
       this.currentPrice,
       0
@@ -808,7 +861,7 @@ export class ATREngine {
 
     // Calculate Next Order Info Pages for UI Swipeable Card
     const pages: NextOrderItem[] = [];
-    const baseUnitBudget = exposure.totalCapitalKrw * ((this.params.orderRatio || 25) / 100);
+    const baseUnitBudget = exposure.totalCapitalUsd * ((this.params.orderRatio || 25) / 100);
 
     if (pos.amount > 0 && pos.state !== 'FLAT') {
       const entry = pos.entryPrice || this.currentPrice;
@@ -818,16 +871,16 @@ export class ATREngine {
       if (this.params.dcaEnabled && nextDcaSlot) {
         const dcaScale = Number(Math.pow(this.params.safetyOrderVolumeScale, nextDcaSlot.slotNumber).toFixed(2));
         const dcaBudgetRaw = baseUnitBudget * dcaScale;
-        const dcaBudget = Math.floor(Math.min(dcaBudgetRaw, this.actualKrwBalance * 0.98, exposure.remainingAllowableExposureKrw));
+        const dcaBudget = Math.floor(Math.min(dcaBudgetRaw, this.actualUsdBalance * 0.98, exposure.remainingAllowableExposureUsd));
         const targetDcaPrice = entry * (1 - (this.params.safetyOrderStepPercent * nextDcaSlot.slotNumber) / 100);
         pages.push({
           category: 'DCA',
           categoryLabel: '하락 시 물타기',
           type: `DCA #${nextDcaSlot.slotNumber}차 물타기`,
-          budgetKrw: dcaBudget,
+          budgetUsd: dcaBudget,
           unitPercent: this.params.orderRatio || 25,
           scaleMultiplier: dcaScale,
-          targetPriceLabel: `₩${Math.round(targetDcaPrice).toLocaleString()} (-${(this.params.safetyOrderStepPercent * nextDcaSlot.slotNumber).toFixed(1)}% 하락 시)`,
+          targetPriceLabel: `$${Math.round(targetDcaPrice).toLocaleString()} (-${(this.params.safetyOrderStepPercent * nextDcaSlot.slotNumber).toFixed(1)}% 하락 시)`,
           themeColor: 'indigo'
         });
       } else {
@@ -835,7 +888,7 @@ export class ATREngine {
           category: 'COMPLETED',
           categoryLabel: '물타기 완료',
           type: 'DCA 슬롯 소진',
-          budgetKrw: 0,
+          budgetUsd: 0,
           unitPercent: this.params.orderRatio || 25,
           scaleMultiplier: 0,
           targetPriceLabel: '최대 물타기 완료 (손절선 감시)',
@@ -845,17 +898,17 @@ export class ATREngine {
 
       // Page 2: 불타기 (상승 시 대응)
       if (this.params.pyramidingEnabled && pos.pyramidingCount < this.params.maxPyramidingOrders) {
-        const pyrBudget = Math.floor(Math.min(baseUnitBudget, this.actualKrwBalance * 0.98, exposure.remainingAllowableExposureKrw));
+        const pyrBudget = Math.floor(Math.min(baseUnitBudget, this.actualUsdBalance * 0.98, exposure.remainingAllowableExposureUsd));
         const nextPyrStep = (pos.pyramidingCount + 1);
         const targetPyrPrice = entry * (1 + (this.params.pyramidingStepPercent * nextPyrStep) / 100);
         pages.push({
           category: 'PYRAMID',
           categoryLabel: '상승 시 불타기',
           type: `상승 불타기 #${nextPyrStep}차`,
-          budgetKrw: pyrBudget,
+          budgetUsd: pyrBudget,
           unitPercent: this.params.orderRatio || 25,
           scaleMultiplier: 1.0,
-          targetPriceLabel: `₩${Math.round(targetPyrPrice).toLocaleString()} (+${(this.params.pyramidingStepPercent * nextPyrStep).toFixed(1)}% 상승 시)`,
+          targetPriceLabel: `$${Math.round(targetPyrPrice).toLocaleString()} (+${(this.params.pyramidingStepPercent * nextPyrStep).toFixed(1)}% 상승 시)`,
           themeColor: 'amber'
         });
       } else {
@@ -863,7 +916,7 @@ export class ATREngine {
           category: 'COMPLETED',
           categoryLabel: '불타기 완료',
           type: '불타기 한도 소진',
-          budgetKrw: 0,
+          budgetUsd: 0,
           unitPercent: this.params.orderRatio || 25,
           scaleMultiplier: 0,
           targetPriceLabel: '최고점 트레일링 익절 대기 중',
@@ -872,7 +925,7 @@ export class ATREngine {
       }
     } else {
       // 무포지션 FLAT 상태일 때:
-      const entryBudget = Math.floor(Math.min(baseUnitBudget, this.actualKrwBalance * 0.98, exposure.remainingAllowableExposureKrw));
+      const entryBudget = Math.floor(Math.min(baseUnitBudget, this.actualUsdBalance * 0.98, exposure.remainingAllowableExposureUsd));
       const lowerBandCalc = this.baselineValue - (this.atrValue * this.params.atrMultiplier);
       const lowerTarget = Math.round(lowerBandCalc > 0 ? lowerBandCalc : this.currentPrice * 0.98);
 
@@ -881,10 +934,10 @@ export class ATREngine {
         category: 'DIP',
         categoryLabel: '저점 눌림목 매수',
         type: '1차 저점 진입 (1 Unit)',
-        budgetKrw: entryBudget,
+        budgetUsd: entryBudget,
         unitPercent: this.params.orderRatio || 25,
         scaleMultiplier: 1.0,
-        targetPriceLabel: `하단 ₩${lowerTarget.toLocaleString()} 이하 터치 시`,
+        targetPriceLabel: `하단 $${lowerTarget.toLocaleString()} 이하 터치 시`,
         themeColor: 'blue'
       });
 
@@ -893,17 +946,17 @@ export class ATREngine {
         category: 'BREAKOUT',
         categoryLabel: '상승 추세 돌파 매수',
         type: '1차 돌파 진입 (1 Unit)',
-        budgetKrw: entryBudget,
+        budgetUsd: entryBudget,
         unitPercent: this.params.orderRatio || 25,
         scaleMultiplier: 1.0,
-        targetPriceLabel: `기준선(₩${Math.round(this.baselineValue).toLocaleString()}) 상향 돌파 시`,
+        targetPriceLabel: `기준선($${Math.round(this.baselineValue).toLocaleString()}) 상향 돌파 시`,
         themeColor: 'emerald'
       });
     }
 
     const nextOrderInfo = {
       type: pages[0]?.type || '1차 신규 진입',
-      budgetKrw: pages[0]?.budgetKrw || 0,
+      budgetUsd: pages[0]?.budgetUsd || 0,
       unitPercent: this.params.orderRatio || 25,
       scaleMultiplier: pages[0]?.scaleMultiplier || 1.0,
       targetPriceLabel: pages[0]?.targetPriceLabel || '',
@@ -918,7 +971,7 @@ export class ATREngine {
       currentPrice: this.currentPrice,
       atrValue: this.atrValue,
       baselineValue: this.baselineValue,
-      balance: this.actualKrwBalance,
+      balance: this.actualUsdBalance,
       initialBalance: this.initialBalance,
       realBalances: this.realBalances,
       position: {
@@ -941,7 +994,7 @@ export class ATREngine {
       logs: this.logs,
       maskedKeys: masked,
       hasApiKeys: {
-        upbit: masked.hasUpbitKeys
+        upbit: masked.hasKoreaKeys
       }
     };
   }

@@ -5,7 +5,7 @@ import path from 'path';
 import { ATREngine } from './strategy/atrEngine';
 import { ApiKeys, BotParams } from './types/trading';
 import { SecretManager } from './security/secretManager';
-import { UpbitClient } from './exchanges/upbit';
+import { KoreaInvestmentClient } from './exchanges/koreainvestment';
 
 const app = express();
 app.use(express.json());
@@ -72,12 +72,12 @@ wss.on('connection', (ws: WebSocket) => {
         }
 
         case 'TEST_API_KEYS': {
-          const { upbitAccessKey, upbitSecretKey } = data.payload;
+          const { koreaAppKey, koreaAppSecret } = data.payload;
           const currentKeys = secretManager.getKeys();
-          const uAcc = (upbitAccessKey || currentKeys.upbitAccessKey || '').trim();
-          const uSec = (upbitSecretKey || currentKeys.upbitSecretKey || '').trim();
-          const client = new UpbitClient();
-          const res = await client.getAccountBalance(uAcc, uSec);
+          const uAcc = (koreaAppKey || currentKeys.koreaAppKey || '').trim();
+          const uSec = (koreaAppSecret || currentKeys.koreaAppSecret || '').trim();
+          const client = new KoreaInvestmentClient();
+          const res = await client.getAccountBalance(uAcc, uSec, currentKeys.koreaAccountNumber || '00000000-01');
           if (res.success && res.balances) {
             engine.realBalances = res.balances;
             engine.notifyClients();
@@ -126,10 +126,11 @@ app.post('/api/keys', (req, res) => {
 
 app.post('/api/keys/test', async (req, res) => {
   const currentKeys = secretManager.getKeys();
-  const client = new UpbitClient();
+  const client = new KoreaInvestmentClient();
   const result = await client.getAccountBalance(
-    currentKeys.upbitAccessKey || '',
-    currentKeys.upbitSecretKey || ''
+    currentKeys.koreaAppKey || '', 
+    currentKeys.koreaAppSecret || '', 
+    currentKeys.koreaAccountNumber || '00000000-01'
   );
   return res.json(result);
 });
@@ -151,10 +152,10 @@ app.get('*', (req, res, next) => {
 });
 
 // Start Server
-const PORT = Number(process.env.PORT) || 3005;
+const PORT = Number(process.env.PORT) || 3006;
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`====================================================`);
-  console.log(`🚀 Upbit ATR Quantitative Bot Server Running!`);
+  console.log(`🚀 KI ATR Quantitative Bot Server Running!`);
   console.log(`🌐 HTTP Server: http://0.0.0.0:${PORT}`);
   console.log(`⚡ WebSocket Server: ws://0.0.0.0:${PORT}/ws`);
   console.log(`====================================================`);

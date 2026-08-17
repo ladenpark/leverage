@@ -50,8 +50,8 @@ async function runAllTests() {
     orderRatio: 25,
     stopLossMultiplier: 2.0,
     isBotActive: true,
-    exchange: 'UPBIT',
-    symbol: 'KRW-ETH',
+    exchange: 'KOREAINVESTMENT',
+    symbol: 'USD-ETH',
     maxExposurePercent: 85,
     dcaEnabled: true,
     maxSafetyOrders: 3,
@@ -81,10 +81,10 @@ async function runAllTests() {
   const strategyCore = new ATRStrategyCore();
 
   const testPosition: PositionSnapshot = {
-    id: 'POS_TEST', symbol: 'KRW-ETH', state: 'ENTRY_FILLED',
+    id: 'POS_TEST', symbol: 'USD-ETH', state: 'ENTRY_FILLED',
     amount: 1.0, entryPrice: 2900000, positionEntryAtr: 50000,
     initialStopPrice: 2750000, initialBaseline: 3000000, initialBand: 2850000,
-    totalCostKrw: 2900000, realizedPnl: 0, unrealizedPnl: -100000, unrealizedPnlPercent: -3.45,
+    totalCostUsd: 2900000, realizedPnl: 0, unrealizedPnl: -100000, unrealizedPnlPercent: -3.45,
     openedAt: Date.now(), lastUpdatedAt: Date.now(),
     dcaSlots: [
       { slotNumber: 1, status: 'AVAILABLE' },
@@ -136,10 +136,10 @@ async function runAllTests() {
   console.log('\n▶ TEST GROUP 2: Global Risk Governor & Max Exposure Enforcement');
 
   const posWithLoss: PositionSnapshot = {
-    id: 'POS_TEST', symbol: 'KRW-ETH', state: 'ENTRY_FILLED',
+    id: 'POS_TEST', symbol: 'USD-ETH', state: 'ENTRY_FILLED',
     amount: 1.0, entryPrice: 2900000, positionEntryAtr: 50000,
     initialStopPrice: 2750000, initialBaseline: 3000000, initialBand: 2850000,
-    totalCostKrw: 2900000, realizedPnl: 0, unrealizedPnl: -100000, unrealizedPnlPercent: -3.45,
+    totalCostUsd: 2900000, realizedPnl: 0, unrealizedPnl: -100000, unrealizedPnlPercent: -3.45,
     openedAt: Date.now(), lastUpdatedAt: Date.now(),
     dcaSlots: [
       { slotNumber: 1, status: 'AVAILABLE' },
@@ -153,7 +153,7 @@ async function runAllTests() {
   const buySignal: Signal = {
     id: 'SIG_TEST_BUY', timestamp: Date.now(), timeframe: '1m',
     source: 'ATR_STRATEGY_CORE', type: 'ENTRY_BUY', priority: 6,
-    symbol: 'KRW-ETH', price: 2800000, reason: 'Test Buy Signal',
+    symbol: 'USD-ETH', price: 2800000, reason: 'Test Buy Signal',
     indicatorSnapshot: {
       baseline: 3000000, atr: 50000, upperBand: 3150000, lowerBand: 2850000,
       currentStopLoss: 2750000, marketRegime: 'BEAR', slope: -0.02, volatilityRatio: 1.5,
@@ -173,11 +173,11 @@ async function runAllTests() {
   );
 
   assert(riskEval.approved === true, 'Risk evaluation approved clamped budget');
-  const requestedAmt = riskEval.orderRequest?.requestedAmountKrw || 0;
+  const requestedAmt = riskEval.orderRequest?.requestedAmountUsd || 0;
   const limits = riskGovernor.calculateExposureLimits(1600000, 2.8, 2800000);
   assert(
-    requestedAmt <= limits.remainingAllowableExposureKrw,
-    `Budget clamped within remaining exposure (Requested: ₩${requestedAmt.toLocaleString()}, Max Remaining: ₩${Math.round(limits.remainingAllowableExposureKrw).toLocaleString()})`
+    requestedAmt <= limits.remainingAllowableExposureUsd,
+    `Budget clamped within remaining exposure (Requested: $${requestedAmt.toLocaleString()}, Max Remaining: $${Math.round(limits.remainingAllowableExposureUsd).toLocaleString()})`
   );
 
   const fullExposurePos: PositionSnapshot = {
@@ -200,7 +200,7 @@ async function runAllTests() {
 
   posManager.onInitialEntryFilled(2850000, 1.0, 3000000, 50000, 3.0, 2.0);
   const snapshotAfterEntry = posManager.getSnapshot();
-  assert(snapshotAfterEntry.initialStopPrice === 2750000, `Static Stop Loss locked at exact ₩${snapshotAfterEntry.initialStopPrice}`);
+  assert(snapshotAfterEntry.initialStopPrice === 2750000, `Static Stop Loss locked at exact $${snapshotAfterEntry.initialStopPrice}`);
 
   const snapshotLater = posManager.getSnapshot();
   assert(snapshotLater.initialStopPrice === 2750000, 'Stop Loss did NOT drift with market volatility');
@@ -236,12 +236,12 @@ async function runAllTests() {
 
   const secretManager = SecretManager.getInstance();
   secretManager.saveKeys({
-    upbitAccessKey: 'x7KF16Y6z8Ykp0UUAr8cyADjxgmaxenuxnTMp6JJ',
-    upbitSecretKey: 'j7QBxSwPqSiXX1tgJCRqbxDpZsyuWqmy2fUhIOhl'
+    koreaAppKey: 'x7KF16Y6z8Ykp0UUAr8cyADjxgmaxenuxnTMp6JJ',
+    koreaAppSecret: 'j7QBxSwPqSiXX1tgJCRqbxDpZsyuWqmy2fUhIOhl'
   });
   const maskedStatus = secretManager.getMaskedStatus();
-  assert(maskedStatus.hasUpbitKeys === true, 'Upbit Keys presence verified');
-  assert(maskedStatus.upbitAccessMasked === 'x7KF************p6JJ', 'API Key properly masked without plaintext exposure');
+  assert(maskedStatus.hasKoreaKeys === true, 'Upbit Keys presence verified');
+  assert(maskedStatus.koreaAppKeyMasked === 'x7KF************p6JJ', 'API Key properly masked without plaintext exposure');
 
   // ──────────────────────────────────────────────────────
   // TEST GROUP 6: Atomic Exposure Reservation & Collision Blocking
@@ -251,7 +251,7 @@ async function runAllTests() {
   const clientOrderId = 'ORD_TEST_PENDING_001';
   const reserveSuccess = riskGovernor.reserveExposure(clientOrderId, 1500000);
   assert(reserveSuccess === true, 'Exposure atomically reserved for pending order');
-  assert(riskGovernor.reservedBuyExposureKrw === 1500000, 'Reserved exposure tracks exact ₩1,500,000');
+  assert(riskGovernor.reservedBuyExposureUsd === 1500000, 'Reserved exposure tracks exact $1,500,000');
 
   const collisionEval = riskGovernor.evaluateSignal(
     buySignal, 'RUNNING', 'LIVE',
@@ -260,7 +260,7 @@ async function runAllTests() {
   assert(collisionEval.approved === false, 'Conflicting signal strictly rejected while another order is pending (Collision blocked)');
 
   riskGovernor.releaseExposure(clientOrderId);
-  assert(riskGovernor.reservedBuyExposureKrw === 0, 'Reserved exposure cleanly released back to available pool');
+  assert(riskGovernor.reservedBuyExposureUsd === 0, 'Reserved exposure cleanly released back to available pool');
 
   // ──────────────────────────────────────────────────────
   // TEST GROUP 7: OrderManager - identifier, fill confirmation, applyExchangeOrderState
@@ -282,14 +282,14 @@ async function runAllTests() {
       {
         clientOrderId: `ORD_DUP_TEST_${Date.now()}`,
         signalId: testSignalId,
-        symbol: 'KRW-ETH',
+        symbol: 'USD-ETH',
         side: 'BUY',
-        requestedAmountKrw: 50000,
+        requestedAmountUsd: 50000,
         reason: 'Dup test 1',
         createdAt: Date.now()
       },
       {}, // no keys → will throw
-      'UPBIT',
+      'KOREAINVESTMENT',
       () => {},
       () => {}
     );
@@ -302,14 +302,14 @@ async function runAllTests() {
       {
         clientOrderId: `ORD_DUP_TEST2_${Date.now()}`,
         signalId: testSignalId, // SAME signalId
-        symbol: 'KRW-ETH',
+        symbol: 'USD-ETH',
         side: 'BUY',
-        requestedAmountKrw: 50000,
+        requestedAmountUsd: 50000,
         reason: 'Dup test 2',
         createdAt: Date.now()
       },
       {},
-      'UPBIT',
+      'KOREAINVESTMENT',
       () => {},
       () => {}
     );
@@ -337,7 +337,7 @@ async function runAllTests() {
     ord_type: 'price',
     price: '500000',
     state: 'done' as const,
-    market: 'KRW-ETH',
+    market: 'USD-ETH',
     created_at: new Date().toISOString(),
     volume: null,
     remaining_volume: '0',
@@ -348,7 +348,7 @@ async function runAllTests() {
     executed_volume: '0.156789',
     trades_count: 1,
     trades: [{
-      market: 'KRW-ETH',
+      market: 'USD-ETH',
       uuid: 'trade-uuid-1',
       price: '3190000',
       volume: '0.156789',
@@ -386,7 +386,7 @@ async function runAllTests() {
       clientOrderId: 'ORD_BUY_CLIENT_1',
       signalId: 'SIG_BUY_1',
       signalType: 'ENTRY_BUY',
-      symbol: 'KRW-ETH',
+      symbol: 'USD-ETH',
       side: 'BUY',
       status: 'ORDER_SUBMITTING',
       requestedBudgetOrVolume: 500000,
@@ -471,7 +471,7 @@ async function runAllTests() {
       clientOrderId: 'ORD_STOP_CLIENT_1',
       signalId: 'SIG_STOP_1',
       signalType: 'ABSOLUTE_STOP_EXIT',
-      symbol: 'KRW-ETH',
+      symbol: 'USD-ETH',
       side: 'SELL',
       status: 'ORDER_SUBMITTING',
       requestedBudgetOrVolume: 1.0,
@@ -508,22 +508,22 @@ async function runAllTests() {
 
   const testClientOrderId = `ORD_RESERVE_TEST_${Date.now()}`;
   testGovernor.reserveExposure(testClientOrderId, 500000);
-  assert(testGovernor.reservedBuyExposureKrw === 500000, '[문제 4] Initial exposure reserved: ₩500,000');
+  assert(testGovernor.reservedBuyExposureUsd === 500000, '[문제 4] Initial exposure reserved: $500,000');
 
   testGovernor.commitExposure(testClientOrderId);
-  assert(testGovernor.reservedBuyExposureKrw === 0, '[문제 4] Exposure committed on fill: reserved pool back to 0');
+  assert(testGovernor.reservedBuyExposureUsd === 0, '[문제 4] Exposure committed on fill: reserved pool back to 0');
 
   const testClientOrderId2 = `ORD_RESERVE_TEST_2_${Date.now()}`;
   testGovernor.reserveExposure(testClientOrderId2, 300000);
   testGovernor.releaseExposure(testClientOrderId2);
-  assert(testGovernor.reservedBuyExposureKrw === 0, '[문제 4] Exposure released on rejection/error: reserved pool back to 0');
+  assert(testGovernor.reservedBuyExposureUsd === 0, '[문제 4] Exposure released on rejection/error: reserved pool back to 0');
 
   // ──────────────────────────────────────────────────────
   // TEST GROUP 11: Upbit Order API & Startup Reconcile Interface
   // ──────────────────────────────────────────────────────
   console.log('\n▶ TEST GROUP 11: Upbit Order API & Startup Reconcile Interface');
   assert(typeof managedOrderMgr.reconcilePendingOrdersOnStartup === 'function', '[Upbit] reconcilePendingOrdersOnStartup method exists');
-  assert(typeof managedOrderMgr.reconcileUpbitOrder === 'function', '[Upbit] reconcileUpbitOrder method exists');
+  assert(typeof managedOrderMgr.reconcileOrder === 'function', '[Upbit] reconcileOrder method exists');
   assert(typeof managedOrderMgr.getPendingOrders === 'function', '[Upbit] getPendingOrders method exists');
 
   // ──────────────────────────────────────────────────────
@@ -573,7 +573,7 @@ async function runAllTests() {
     clientOrderId: `CLIENT_A_${Date.now()}`,
     signalId: `SIG_A_${Date.now()}`,
     signalType: 'ENTRY_BUY',
-    symbol: 'KRW-ETH',
+    symbol: 'USD-ETH',
     side: 'BUY',
     status: 'ORDER_SUBMITTING',
     requestedBudgetOrVolume: 1.0,
@@ -593,7 +593,7 @@ async function runAllTests() {
     ord_type: 'limit',
     price: '2700000',
     state: 'done' as const,
-    market: 'KRW-ETH',
+    market: 'USD-ETH',
     created_at: new Date().toISOString(),
     volume: '1.0',
     remaining_volume: '0',
@@ -603,11 +603,11 @@ async function runAllTests() {
     locked: '0',
     executed_volume: '1.0',
     trades_count: 1,
-    trades: [{ market: 'KRW-ETH', uuid: 't-a', price: '2700000', volume: '1.0', funds: '2700000', created_at: new Date().toISOString(), side: 'bid' }]
+    trades: [{ market: 'USD-ETH', uuid: 't-a', price: '2700000', volume: '1.0', funds: '2700000', created_at: new Date().toISOString(), side: 'bid' }]
   };
 
   // Submit flow applies fill
-  testOrderManager.applyUpbitOrderState(
+  testOrderManager.applyOrderState(
     recordA,
     responseA as any,
     (rec) => {
@@ -634,7 +634,7 @@ async function runAllTests() {
     clientOrderId: `CLIENT_B_${Date.now()}`,
     signalId: `SIG_B_${Date.now()}`,
     signalType: 'ENTRY_BUY',
-    symbol: 'KRW-ETH',
+    symbol: 'USD-ETH',
     side: 'BUY',
     status: 'ORDER_SUBMITTING',
     requestedBudgetOrVolume: 1.0,
@@ -655,7 +655,7 @@ async function runAllTests() {
     ord_type: 'limit',
     price: '2700000',
     state: 'wait' as const,
-    market: 'KRW-ETH',
+    market: 'USD-ETH',
     created_at: new Date().toISOString(),
     volume: '1.0',
     remaining_volume: '0.6',
@@ -665,10 +665,10 @@ async function runAllTests() {
     locked: '0',
     executed_volume: '0.4',
     trades_count: 1,
-    trades: [{ market: 'KRW-ETH', uuid: 't-b1', price: '2700000', volume: '0.4', funds: '1080000', created_at: new Date().toISOString(), side: 'bid' }]
+    trades: [{ market: 'USD-ETH', uuid: 't-b1', price: '2700000', volume: '0.4', funds: '1080000', created_at: new Date().toISOString(), side: 'bid' }]
   };
 
-  testOrderManager.applyUpbitOrderState(
+  testOrderManager.applyOrderState(
     recordB,
     responseB_Partial as any,
     (rec) => {
@@ -695,12 +695,12 @@ async function runAllTests() {
     trades_count: 2,
     paid_fee: '125',
     trades: [
-      { market: 'KRW-ETH', uuid: 't-b1', price: '2700000', volume: '0.4', funds: '1080000', created_at: new Date().toISOString(), side: 'bid' },
-      { market: 'KRW-ETH', uuid: 't-b2', price: '2700000', volume: '0.6', funds: '1620000', created_at: new Date().toISOString(), side: 'bid' }
+      { market: 'USD-ETH', uuid: 't-b1', price: '2700000', volume: '0.4', funds: '1080000', created_at: new Date().toISOString(), side: 'bid' },
+      { market: 'USD-ETH', uuid: 't-b2', price: '2700000', volume: '0.6', funds: '1620000', created_at: new Date().toISOString(), side: 'bid' }
     ]
   };
 
-  testOrderManager.applyUpbitOrderState(
+  testOrderManager.applyOrderState(
     recordB,
     responseB_Done as any,
     () => {},
@@ -724,7 +724,7 @@ async function runAllTests() {
     clientOrderId: `CLIENT_C_${Date.now()}`,
     signalId: `SIG_C_${Date.now()}`,
     signalType: 'ENTRY_BUY',
-    symbol: 'KRW-ETH',
+    symbol: 'USD-ETH',
     side: 'BUY',
     status: 'ORDER_SUBMITTED',
     requestedBudgetOrVolume: 1.0,
@@ -744,7 +744,7 @@ async function runAllTests() {
     ord_type: 'limit',
     price: '2700000',
     state: 'done' as const,
-    market: 'KRW-ETH',
+    market: 'USD-ETH',
     created_at: new Date(Date.now() - 60000).toISOString(),
     volume: '1.0',
     remaining_volume: '0',
@@ -754,11 +754,11 @@ async function runAllTests() {
     locked: '0',
     executed_volume: '1.0',
     trades_count: 1,
-    trades: [{ market: 'KRW-ETH', uuid: 't-c', price: '2700000', volume: '1.0', funds: '2700000', created_at: new Date().toISOString(), side: 'bid' }]
+    trades: [{ market: 'USD-ETH', uuid: 't-c', price: '2700000', volume: '1.0', funds: '2700000', created_at: new Date().toISOString(), side: 'bid' }]
   };
 
-  // Reconcile on startup calls applyUpbitOrderState with WATCHER
-  testOrderManager.applyUpbitOrderState(
+  // Reconcile on startup calls applyOrderState with WATCHER
+  testOrderManager.applyOrderState(
     recordC,
     responseC as any,
     () => {},
@@ -775,7 +775,7 @@ async function runAllTests() {
   console.log('\n▶ TEST GROUP 13: Non-Entry Signal Incremental Fill Protection (DCA, Pyramid, Partial Cut)');
 
   const nonEntryPosManager = new PositionManager(defaultParams);
-  // Establish baseline position: 1.0 ETH @ ₩2,700,000
+  // Establish baseline position: 1.0 ETH @ $2,700,000
   nonEntryPosManager.onInitialEntryFilled(2700000, 1.0, 2650000, 35000, 3.0, 2.0);
 
   // 1. DCA_BUY Partial Fill (0.3 ETH) -> Watcher Fill (0.2 ETH)
@@ -904,7 +904,7 @@ async function runAllTests() {
     source: 'TRAILING_STOP_ENGINE',
     type: 'TRAILING_STOP_EXIT',
     priority: 3,
-    symbol: 'KRW-ETH',
+    symbol: 'USD-ETH',
     price: 3000000,
     reason: 'Trailing take-profit triggered',
     indicatorSnapshot: {
@@ -935,12 +935,12 @@ async function runAllTests() {
   assert(riskEval1.calculatedVolume === 0.5, '[Scenario 1] Exactly 50% volume (0.5 ETH) calculated for 1.0 ETH position');
 
   // Execute partial exit fill
-  const pnl1 = (3000000 - 2800000) * 0.5; // +100,000 KRW
+  const pnl1 = (3000000 - 2800000) * 0.5; // +100,000 USD
   partialTrailingPosManager.onTrailingPartialFilled(0.5, 3000000, pnl1);
   const posSnapAfterExit1 = partialTrailingPosManager.getSnapshot();
   assert(posSnapAfterExit1.amount === 0.5, '[Scenario 1] Position amount is exactly 0.5 ETH remaining after 1st partial exit');
   assert(posSnapAfterExit1.state === 'ENTRY_FILLED', '[Scenario 1] Position state remains open (ENTRY_FILLED)');
-  assert(posSnapAfterExit1.realizedPnl === 100000, '[Scenario 1] Realized PnL correctly accumulated ₩100,000');
+  assert(posSnapAfterExit1.realizedPnl === 100000, '[Scenario 1] Realized PnL correctly accumulated $100,000');
 
   // [Scenario 2] Trailing is disarmed (trailingActive=false, trailingPeakPrice=null)
   assert(posSnapAfterExit1.trailingActive === false, '[Scenario 2] trailingActive is disarmed to false after partial exit');
@@ -960,17 +960,17 @@ async function runAllTests() {
   assert(riskEval2.approved === true, '[Scenario 3] 2nd TRAILING_STOP_EXIT is approved');
   assert(riskEval2.calculatedVolume === 0.25, '[Scenario 3] Exactly 50% volume (0.25 ETH) calculated for 0.5 ETH position');
 
-  const pnl2 = (3100000 - 2800000) * 0.25; // +75,000 KRW
+  const pnl2 = (3100000 - 2800000) * 0.25; // +75,000 USD
   partialTrailingPosManager.onTrailingPartialFilled(0.25, 3100000, pnl2);
   const posSnapAfterExit2 = partialTrailingPosManager.getSnapshot();
   assert(posSnapAfterExit2.amount === 0.25, '[Scenario 3] Position amount is exactly 0.25 ETH remaining after 2nd partial exit');
-  assert(posSnapAfterExit2.realizedPnl === 175000, '[Scenario 3] Realized PnL is now ₩175,000');
+  assert(posSnapAfterExit2.realizedPnl === 175000, '[Scenario 3] Realized PnL is now $175,000');
   assert(posSnapAfterExit2.trailingActive === false && posSnapAfterExit2.trailingPeakPrice === null, '[Scenario 3] Trailing state remains cleanly disarmed');
 
-  // [Scenario 4] Dust Guard test: remaining value < 10,000 KRW forces full liquidation
+  // [Scenario 4] Dust Guard test: remaining value < 10,000 USD forces full liquidation
   const dustPos: PositionSnapshot = {
     ...posSnapAfterExit2,
-    amount: 0.003 // 0.003 ETH @ 2,500,000 = 7,500 KRW (< 10,000 KRW dust guard threshold)
+    amount: 0.003 // 0.003 ETH @ 2,500,000 = 7,500 USD (< 10,000 USD dust guard threshold)
   };
   const dustRiskEval = riskGovernor.evaluateSignal(
     trailingSignal1,
@@ -1009,7 +1009,7 @@ async function runAllTests() {
   // [Scenario 6] TRAILING_STOP_EXIT approved even when BUY is pending
   const pendingBuyOrdersList: OrderRecord[] = [{
     id: 'ORD_PENDING_BUY_TEST', clientOrderId: 'ORD_CLI_BUY_1', signalId: 'SIG_BUY_1', signalType: 'ENTRY_BUY',
-    symbol: 'KRW-ETH', side: 'BUY', status: 'ORDER_SUBMITTING', requestedBudgetOrVolume: 500000,
+    symbol: 'USD-ETH', side: 'BUY', status: 'ORDER_SUBMITTING', requestedBudgetOrVolume: 500000,
     filledVolume: 0, avgFillPrice: 0, fee: 0, reason: 'Test pending BUY', fills: [],
     createdAt: Date.now(), updatedAt: Date.now()
   }];
@@ -1136,9 +1136,9 @@ async function runAllTests() {
     cooldownUntil: 0
   };
 
-  const totalCap = 10000000; // 10,000,000 KRW
+  const totalCap = 10000000; // 10,000,000 USD
 
-  // [Scenario 1] AutoPilot ON + BULL market (dynamicOrderRatio = 20%) -> effectiveOrderRatio = 0.20, targetBudget = 2,000,000 KRW
+  // [Scenario 1] AutoPilot ON + BULL market (dynamicOrderRatio = 20%) -> effectiveOrderRatio = 0.20, targetBudget = 2,000,000 USD
   const bullBuySignal: Signal = {
     id: 'SIG_BULL_BUY_TEST',
     timestamp: Date.now(),
@@ -1146,7 +1146,7 @@ async function runAllTests() {
     source: 'ATR_STRATEGY_CORE',
     type: 'ENTRY_BUY',
     priority: 6,
-    symbol: 'KRW-ETH',
+    symbol: 'USD-ETH',
     price: 2700000,
     reason: 'Bull Breakout Entry',
     indicatorSnapshot: {
@@ -1174,9 +1174,9 @@ async function runAllTests() {
   );
 
   assert(bullRiskEval.approved === true, '[Scenario 1] BULL ENTRY_BUY is approved by RiskGovernor');
-  assert(bullRiskEval.calculatedBudgetKrw === 2000000, `[Scenario 1] BULL dynamicOrderRatio (20%) applied: calculated budget is exact ₩2,000,000 (was: ₩${bullRiskEval.calculatedBudgetKrw?.toLocaleString()})`);
+  assert(bullRiskEval.calculatedBudgetUsd === 2000000, `[Scenario 1] BULL dynamicOrderRatio (20%) applied: calculated budget is exact $2,000,000 (was: $${bullRiskEval.calculatedBudgetUsd?.toLocaleString()})`);
 
-  // [Scenario 2] AutoPilot ON + BEAR market (dynamicOrderRatio = 10%) -> effectiveOrderRatio = 0.10, targetBudget = 1,000,000 KRW
+  // [Scenario 2] AutoPilot ON + BEAR market (dynamicOrderRatio = 10%) -> effectiveOrderRatio = 0.10, targetBudget = 1,000,000 USD
   const bearBuySignal: Signal = {
     ...bullBuySignal,
     id: 'SIG_BEAR_BUY_TEST',
@@ -1199,9 +1199,9 @@ async function runAllTests() {
   );
 
   assert(bearRiskEval.approved === true, '[Scenario 2] BEAR ENTRY_BUY is approved by RiskGovernor');
-  assert(bearRiskEval.calculatedBudgetKrw === 1000000, `[Scenario 2] BEAR dynamicOrderRatio (10%) applied: calculated budget is exact ₩1,000,000 (was: ₩${bearRiskEval.calculatedBudgetKrw?.toLocaleString()})`);
+  assert(bearRiskEval.calculatedBudgetUsd === 1000000, `[Scenario 2] BEAR dynamicOrderRatio (10%) applied: calculated budget is exact $1,000,000 (was: $${bearRiskEval.calculatedBudgetUsd?.toLocaleString()})`);
 
-  // [Scenario 3] AutoPilot OFF -> Ignores dynamicOrderRatio (20%), strictly uses static params.orderRatio (25%) -> 2,500,000 KRW
+  // [Scenario 3] AutoPilot OFF -> Ignores dynamicOrderRatio (20%), strictly uses static params.orderRatio (25%) -> 2,500,000 USD
   const manualRiskGov = new GlobalRiskGovernor({
     ...defaultParams,
     autoPilotEnabled: false, // AutoPilot turned OFF!
@@ -1220,12 +1220,12 @@ async function runAllTests() {
   );
 
   assert(autoPilotOffEval.approved === true, '[Scenario 3] AutoPilot OFF ENTRY_BUY is approved');
-  assert(autoPilotOffEval.calculatedBudgetKrw === 2500000, `[Scenario 3] AutoPilot OFF strictly preserves user static orderRatio (25% = ₩2,500,000) ignoring dynamicRatio (was: ₩${autoPilotOffEval.calculatedBudgetKrw?.toLocaleString()})`);
+  assert(autoPilotOffEval.calculatedBudgetUsd === 2500000, `[Scenario 3] AutoPilot OFF strictly preserves user static orderRatio (25% = $2,500,000) ignoring dynamicRatio (was: $${autoPilotOffEval.calculatedBudgetUsd?.toLocaleString()})`);
 
   // [Scenario 4] DCA_BUY: dynamicOrderRatio (SIDEWAYS 18%) multiplied by safetyOrderVolumeScale (1.2^slot)
   const sidewaysDcaPos: PositionSnapshot = {
     ...testPosition,
-    amount: 1.0, // 1.0 ETH @ 2,700,000 = 2,700,000 KRW
+    amount: 1.0, // 1.0 ETH @ 2,700,000 = 2,700,000 USD
     entryPrice: 2800000,
     dcaSlots: [
       { slotNumber: 1, status: 'FILLED' },
@@ -1246,7 +1246,7 @@ async function runAllTests() {
     }
   };
 
-  // actualKrwBalance = 7,300,000 + (1.0 * 2,700,000) = 10,000,000 Total Capital
+  // actualUsdBalance = 7,300,000 + (1.0 * 2,700,000) = 10,000,000 Total Capital
   const dcaRiskEvalTest17 = sizingRiskGov.evaluateSignal(
     dcaSignalTest17,
     'RUNNING',
@@ -1258,18 +1258,18 @@ async function runAllTests() {
     0
   );
 
-  // Expected DCA budget: TotalCapital (10,000,000) * 0.18 * (1.2^2 = 1.44) = 2,592,000 KRW
+  // Expected DCA budget: TotalCapital (10,000,000) * 0.18 * (1.2^2 = 1.44) = 2,592,000 USD
   assert(dcaRiskEvalTest17.approved === true, '[Scenario 4] DCA_BUY approved with dynamic ratio & slot scaling');
-  assert(dcaRiskEvalTest17.calculatedBudgetKrw === 2592000, `[Scenario 4] DCA_BUY budget correctly scaled: ₩10M * 18% * 1.44 = ₩2,592,000 (was: ₩${dcaRiskEvalTest17.calculatedBudgetKrw?.toLocaleString()})`);
+  assert(dcaRiskEvalTest17.calculatedBudgetUsd === 2592000, `[Scenario 4] DCA_BUY budget correctly scaled: $10M * 18% * 1.44 = $2,592,000 (was: $${dcaRiskEvalTest17.calculatedBudgetUsd?.toLocaleString()})`);
 
-  // [Scenario 5] Strict Clamp: targetBudget clamped to 98% KRW balance and remainingAllowableExposure
+  // [Scenario 5] Strict Clamp: targetBudget clamped to 98% USD balance and remainingAllowableExposure
   // Test 98% cash balance clamp on 99% dynamic ratio (Flat position, 1M capital):
   const highRatioSignal: Signal = {
     ...bullBuySignal,
     id: 'SIG_HIGH_RATIO_CLAMP_TEST',
     indicatorSnapshot: {
       ...bullBuySignal.indicatorSnapshot,
-      dynamicOrderRatio: 99 // 99% -> targetBudget = ₩990,000
+      dynamicOrderRatio: 99 // 99% -> targetBudget = $990,000
     }
   };
 
@@ -1284,7 +1284,7 @@ async function runAllTests() {
     highRatioSignal,
     'RUNNING',
     'LIVE',
-    1000000, // 1,000,000 KRW cash
+    1000000, // 1,000,000 USD cash
     cleanFlatPos,
     2700000,
     [],
@@ -1292,26 +1292,26 @@ async function runAllTests() {
   );
 
   assert(lowCashRiskEval.approved === true, '[Scenario 5] Low cash order approved within 98% clamp');
-  assert(lowCashRiskEval.calculatedBudgetKrw === 980000, `[Scenario 5] Clamped to 98% cash: ₩980,000 (was: ₩${lowCashRiskEval.calculatedBudgetKrw?.toLocaleString()})`);
+  assert(lowCashRiskEval.calculatedBudgetUsd === 980000, `[Scenario 5] Clamped to 98% cash: $980,000 (was: $${lowCashRiskEval.calculatedBudgetUsd?.toLocaleString()})`);
 
   // Max exposure limit clamp: Total capital = 10M (1.9M cash + 8.1M coin [3.0 ETH @ 2.7M]).
-  // Max exposure (85%) = 8,500,000 KRW. Current exposure = 8,100,000 KRW. Remaining allowable = 400,000 KRW.
+  // Max exposure (85%) = 8,500,000 USD. Current exposure = 8,100,000 USD. Remaining allowable = 400,000 USD.
   const nearMaxExpPos: PositionSnapshot = {
     ...cleanFlatPos,
-    amount: 3.0 // 3.0 * 2,700,000 = 8,100,000 KRW exposure
+    amount: 3.0 // 3.0 * 2,700,000 = 8,100,000 USD exposure
   };
   const maxExpClampedEval = sizingRiskGov.evaluateSignal(
     bullBuySignal,
     'RUNNING',
     'LIVE',
-    1900000, // 1,900,000 KRW cash (Total capital = 10,000,000 KRW)
+    1900000, // 1,900,000 USD cash (Total capital = 10,000,000 USD)
     nearMaxExpPos,
     2700000,
     [],
     0
   );
   assert(maxExpClampedEval.approved === true, '[Scenario 5] Near max exposure order approved within allowable remaining');
-  assert(maxExpClampedEval.calculatedBudgetKrw === 400000, `[Scenario 5] Clamped to remaining allowable exposure: ₩400,000 (was: ₩${maxExpClampedEval.calculatedBudgetKrw?.toLocaleString()})`);
+  assert(maxExpClampedEval.calculatedBudgetUsd === 400000, `[Scenario 5] Clamped to remaining allowable exposure: $400,000 (was: $${maxExpClampedEval.calculatedBudgetUsd?.toLocaleString()})`);
 
   // [Scenario 6] Full compilation and end-to-end signal generator output contains dynamicOrderRatio
   const fullSignals = pyramidStrategyCore.generateSignals(

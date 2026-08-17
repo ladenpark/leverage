@@ -51,7 +51,7 @@ export class PositionManager {
       initialStopPrice: null,
       initialBaseline: null,
       initialBand: null,
-      totalCostKrw: 0,
+      totalCostUsd: 0,
       realizedPnl: 0,
       unrealizedPnl: 0,
       unrealizedPnlPercent: 0,
@@ -113,7 +113,7 @@ export class PositionManager {
     this.position.initialBaseline = baseline;
     this.position.initialBand = lowerBand;
     this.position.initialStopPrice = Number(staticStopLossPrice.toFixed(2));
-    this.position.totalCostKrw = fillPrice * fillVolume;
+    this.position.totalCostUsd = fillPrice * fillVolume;
     this.position.openedAt = Date.now();
     this.position.lastUpdatedAt = Date.now();
 
@@ -127,7 +127,7 @@ export class PositionManager {
     this.position.trailingPeakPrice = null;
 
     this.saveStateToFile();
-    console.log(`[PositionManager] Initial Entry Filled: Price=${fillPrice}, Qty=${fillVolume}, Static Stop Loss locked at ₩${Math.round(staticStopLossPrice).toLocaleString()}`);
+    console.log(`[PositionManager] Initial Entry Filled: Price=${fillPrice}, Qty=${fillVolume}, Static Stop Loss locked at $${Math.round(staticStopLossPrice).toLocaleString()}`);
   }
 
   /**
@@ -141,11 +141,11 @@ export class PositionManager {
 
     this.position.amount = newTotalQty;
     this.position.entryPrice = newWeightedAvgPrice;
-    this.position.totalCostKrw += fillPrice * additionalVolume;
+    this.position.totalCostUsd += fillPrice * additionalVolume;
     this.position.lastUpdatedAt = Date.now();
 
     this.saveStateToFile();
-    console.log(`[PositionManager] Additional Entry Filled: Added=${additionalVolume}, New Total Qty=${newTotalQty}, New Avg Price=₩${newWeightedAvgPrice.toLocaleString()}`);
+    console.log(`[PositionManager] Additional Entry Filled: Added=${additionalVolume}, New Total Qty=${newTotalQty}, New Avg Price=$${newWeightedAvgPrice.toLocaleString()}`);
   }
 
   /**
@@ -160,7 +160,7 @@ export class PositionManager {
     this.position.state = 'DCA_MODE';
     this.position.amount = newTotalQty;
     this.position.entryPrice = newWeightedAvgPrice;
-    this.position.totalCostKrw += fillPrice * fillVolume;
+    this.position.totalCostUsd += fillPrice * fillVolume;
     this.position.lastUpdatedAt = Date.now();
 
     const slot = this.position.dcaSlots.find((s) => s.slotNumber === slotNumber);
@@ -172,7 +172,7 @@ export class PositionManager {
     }
 
     this.saveStateToFile();
-    console.log(`[PositionManager] DCA #${slotNumber} Filled: New Total Qty=${newTotalQty}, New Avg Price=₩${newWeightedAvgPrice.toLocaleString()}`);
+    console.log(`[PositionManager] DCA #${slotNumber} Filled: New Total Qty=${newTotalQty}, New Avg Price=$${newWeightedAvgPrice.toLocaleString()}`);
   }
 
   /**
@@ -187,7 +187,7 @@ export class PositionManager {
 
     this.position.amount = newTotalQty;
     this.position.entryPrice = newWeightedAvgPrice;
-    this.position.totalCostKrw += fillPrice * additionalVolume;
+    this.position.totalCostUsd += fillPrice * additionalVolume;
     this.position.lastUpdatedAt = Date.now();
 
     const lastFilledSlot = [...this.position.dcaSlots].reverse().find((s) => s.status === 'FILLED');
@@ -196,7 +196,7 @@ export class PositionManager {
     }
 
     this.saveStateToFile();
-    console.log(`[PositionManager] Additional DCA Volume Filled: Added=${additionalVolume}, New Total Qty=${newTotalQty}, New Avg Price=₩${newWeightedAvgPrice.toLocaleString()}`);
+    console.log(`[PositionManager] Additional DCA Volume Filled: Added=${additionalVolume}, New Total Qty=${newTotalQty}, New Avg Price=$${newWeightedAvgPrice.toLocaleString()}`);
   }
 
   /**
@@ -211,11 +211,11 @@ export class PositionManager {
     this.position.pyramidingCount += 1;
     this.position.amount = newTotalQty;
     this.position.entryPrice = newWeightedAvgPrice;
-    this.position.totalCostKrw += fillPrice * fillVolume;
+    this.position.totalCostUsd += fillPrice * fillVolume;
     this.position.lastUpdatedAt = Date.now();
 
     this.saveStateToFile();
-    console.log(`[PositionManager] Pyramiding #${this.position.pyramidingCount} Filled: New Total Qty=${newTotalQty}, New Avg Price=₩${newWeightedAvgPrice.toLocaleString()}`);
+    console.log(`[PositionManager] Pyramiding #${this.position.pyramidingCount} Filled: New Total Qty=${newTotalQty}, New Avg Price=$${newWeightedAvgPrice.toLocaleString()}`);
   }
 
   /**
@@ -230,11 +230,11 @@ export class PositionManager {
 
     this.position.amount = newTotalQty;
     this.position.entryPrice = newWeightedAvgPrice;
-    this.position.totalCostKrw += fillPrice * additionalVolume;
+    this.position.totalCostUsd += fillPrice * additionalVolume;
     this.position.lastUpdatedAt = Date.now();
 
     this.saveStateToFile();
-    console.log(`[PositionManager] Additional Pyramid Volume Filled: Added=${additionalVolume}, New Total Qty=${newTotalQty}, New Avg Price=₩${newWeightedAvgPrice.toLocaleString()}`);
+    console.log(`[PositionManager] Additional Pyramid Volume Filled: Added=${additionalVolume}, New Total Qty=${newTotalQty}, New Avg Price=$${newWeightedAvgPrice.toLocaleString()}`);
   }
 
   /**
@@ -255,7 +255,7 @@ export class PositionManager {
 
     this.setCooldown(this.params.cooldownSecondsAfterCut || 60, 'PARTIAL_LOSS_CUT');
     this.saveStateToFile();
-    console.log(`[PositionManager] Partial Loss Cut Filled: Cut ${cutVolume} @ ₩${cutPrice.toLocaleString()}, PnL=₩${pnl.toLocaleString()}, State ➡️ DEFENSIVE`);
+    console.log(`[PositionManager] Partial Loss Cut Filled: Cut ${cutVolume} @ $${cutPrice.toLocaleString()}, PnL=$${pnl.toLocaleString()}, State ➡️ DEFENSIVE`);
   }
 
   /**
@@ -267,7 +267,7 @@ export class PositionManager {
     this.position.realizedPnl += pnl;
     this.position.lastUpdatedAt = Date.now();
     this.saveStateToFile();
-    console.log(`[PositionManager] Additional Partial Cut Volume Filled: Cut ${cutVolume} @ ₩${cutPrice.toLocaleString()}, PnL=₩${pnl.toLocaleString()}`);
+    console.log(`[PositionManager] Additional Partial Cut Volume Filled: Cut ${cutVolume} @ $${cutPrice.toLocaleString()}, PnL=$${pnl.toLocaleString()}`);
   }
 
   /**
@@ -282,7 +282,7 @@ export class PositionManager {
 
     this.setCooldown(this.params.cooldownSecondsAfterCut || 60, 'EMERGENCY_TREND_CUT');
     this.saveStateToFile();
-    console.log(`[PositionManager] Emergency Trend Cut: Cut ${cutVolume} @ ₩${cutPrice.toLocaleString()}, State ➡️ EMERGENCY_EXIT`);
+    console.log(`[PositionManager] Emergency Trend Cut: Cut ${cutVolume} @ $${cutPrice.toLocaleString()}, State ➡️ EMERGENCY_EXIT`);
   }
 
   /**
@@ -308,7 +308,7 @@ export class PositionManager {
     }
 
     this.saveStateToFile();
-    console.log(`[PositionManager] Trailing Partial Take-Profit: Sold ${cutVolume} @ ₩${cutPrice.toLocaleString()}, Remaining Qty=${this.position.amount}, PnL=₩${Math.round(pnl).toLocaleString()}`);
+    console.log(`[PositionManager] Trailing Partial Take-Profit: Sold ${cutVolume} @ $${cutPrice.toLocaleString()}, Remaining Qty=${this.position.amount}, PnL=$${Math.round(pnl).toLocaleString()}`);
   }
 
   /**
@@ -350,7 +350,7 @@ export class PositionManager {
 
     this.setCooldown(30, reason);
     this.saveStateToFile();
-    console.log(`[PositionManager] Position 100% CLOSED (${reason}). Total Realized PnL: ₩${this.position.realizedPnl.toLocaleString()}`);
+    console.log(`[PositionManager] Position 100% CLOSED (${reason}). Total Realized PnL: $${this.position.realizedPnl.toLocaleString()}`);
   }
 
   public updateTrailingState(currentPrice: number, upperBand: number) {
@@ -359,7 +359,7 @@ export class PositionManager {
         this.position.trailingActive = true;
         this.position.trailingPeakPrice = currentPrice;
         this.position.state = 'TAKE_PROFIT';
-        console.log(`[PositionManager] Trailing Take Profit ACTIVATED @ ₩${currentPrice.toLocaleString()}`);
+        console.log(`[PositionManager] Trailing Take Profit ACTIVATED @ $${currentPrice.toLocaleString()}`);
       } else if (this.position.trailingPeakPrice && currentPrice > this.position.trailingPeakPrice) {
         this.position.trailingPeakPrice = currentPrice;
       }
@@ -395,7 +395,7 @@ export class PositionManager {
     } else {
       // If exchange provides authoritative average buy price, synchronize it precisely!
       if (authoritativeAvgBuyPrice && authoritativeAvgBuyPrice > 0 && Math.abs((this.position.entryPrice || 0) - authoritativeAvgBuyPrice) > 1) {
-        console.log(`[PositionManager] 🎯 Authoritative Entry Price Synchronized from Exchange: ₩${authoritativeAvgBuyPrice.toLocaleString()} (was: ₩${this.position.entryPrice?.toLocaleString() || 'null'})`);
+        console.log(`[PositionManager] 🎯 Authoritative Entry Price Synchronized from Exchange: $${authoritativeAvgBuyPrice.toLocaleString()} (was: $${this.position.entryPrice?.toLocaleString() || 'null'})`);
         this.position.entryPrice = authoritativeAvgBuyPrice;
         stateChanged = true;
       } else if (this.position.entryPrice === null && fallbackPrice && fallbackPrice > 0) {

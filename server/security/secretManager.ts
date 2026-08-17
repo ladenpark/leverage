@@ -73,8 +73,8 @@ export class SecretManager {
 
   public saveKeys(keys: ApiKeys) {
     this.memoryKeys = {
-      upbitAccessKey: (keys.upbitAccessKey !== undefined ? keys.upbitAccessKey : this.memoryKeys.upbitAccessKey)?.trim(),
-      upbitSecretKey: (keys.upbitSecretKey !== undefined ? keys.upbitSecretKey : this.memoryKeys.upbitSecretKey)?.trim()
+      koreaAppKey: (keys.koreaAppKey !== undefined ? keys.koreaAppKey : this.memoryKeys.koreaAppKey)?.trim(),
+      koreaAppSecret: (keys.koreaAppSecret !== undefined ? keys.koreaAppSecret : this.memoryKeys.koreaAppSecret)?.trim()
     };
     this.saveSecure();
   }
@@ -108,8 +108,8 @@ export class SecretManager {
 
   public getMaskedStatus(): MaskedApiKeys {
     return {
-      hasUpbitKeys: Boolean(this.memoryKeys.upbitAccessKey && this.memoryKeys.upbitSecretKey),
-      upbitAccessMasked: this.memoryKeys.upbitAccessKey ? SecretManager.mask(this.memoryKeys.upbitAccessKey) : undefined
+      hasKoreaKeys: Boolean(this.memoryKeys.koreaAppKey && this.memoryKeys.koreaAppSecret),
+      koreaAppKeyMasked: this.memoryKeys.koreaAppKey ? SecretManager.mask(this.memoryKeys.koreaAppKey) : undefined
     };
   }
 }

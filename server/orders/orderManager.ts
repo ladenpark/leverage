@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { OrderRequest, OrderRecord, OrderStatus, ApiKeys } from '../types/trading';
-import { UpbitClient, UpbitOrderResponse } from '../exchanges/upbit';
+import { KoreaInvestmentClient, KoreaInvestmentOrderResponse } from '../exchanges/koreainvestment';
 import { ApiGateway } from '../gateway/apiGateway';
 import { GlobalRiskGovernor } from '../risk/globalRiskGovernor';
 
@@ -12,7 +12,7 @@ const FILL_CONFIRM_MAX_RETRIES = 5;
 const FILL_CONFIRM_INTERVAL_MS = 600; // 600ms between polls → max ~3s total
 
 export class OrderManager {
-  private upbitClient: UpbitClient;
+  private kiClient: KoreaInvestmentClient;
   private apiGateway: ApiGateway;
   private riskGovernor?: GlobalRiskGovernor;
   private onOrderUpdated?: (record: OrderRecord, prevFilledVolume: number) => void;
@@ -26,7 +26,7 @@ export class OrderManager {
     riskGovernor?: GlobalRiskGovernor,
     onOrderUpdated?: (record: OrderRecord, prevFilledVolume: number) => void
   ) {
-    this.upbitClient = new UpbitClient();
+    this.kiClient = new KoreaInvestmentClient();
     this.apiGateway = ApiGateway.getInstance();
     this.riskGovernor = riskGovernor;
     this.onOrderUpdated = onOrderUpdated;
@@ -112,59 +112,48 @@ export class OrderManager {
   }
 
   // ──────────────────────────────────────────────────────────
-  // State Mapping & Fill Data Extraction (Upbit)
+  // State Mapping & Fill Data Extraction (KI)
   // ──────────────────────────────────────────────────────────
-  private mapUpbitState(upbitState: string, executedVolume: number, remainingVolume: number): OrderStatus {
-    if (upbitState === 'done') return 'FILLED';
-    if (upbitState === 'cancel') {
+  private mapKIState(kiState: string, executedVolume: number, remainingVolume: number): OrderStatus {
+    if (kiState === 'done') return 'FILLED';
+    if (kiState === 'cancel') {
       if (executedVolume > 0) return 'PARTIALLY_FILLED';
       return 'CANCELLED';
     }
-    if (upbitState === 'wait' || upbitState === 'watch') {
+    if (kiState === 'wait' || kiState === 'watch') {
       if (executedVolume > 0 && remainingVolume > 0) return 'PARTIALLY_FILLED';
       return 'OPEN';
     }
     return 'UNKNOWN';
   }
 
-  private extractUpbitFillData(order: UpbitOrderResponse): { executedVolume: number; avgFillPrice: number; totalFee: number } {
+  private extractKIFillData(order: KoreaInvestmentOrderResponse): { executedVolume: number; avgFillPrice: number; totalFee: number } {
     const executedVolume = parseFloat(order.executed_volume) || 0;
-    const totalFee = parseFloat(order.paid_fee) || 0;
+    const totalFee = 0; // KI specific fee handling missing
 
     let avgFillPrice = 0;
-    if (order.trades && order.trades.length > 0) {
-      let totalFunds = 0;
-      let totalVol = 0;
-      for (const t of order.trades) {
-        const tv = parseFloat(t.volume) || 0;
-        const tp = parseFloat(t.price) || 0;
-        totalFunds += tv * tp;
-        totalVol += tv;
-      }
-      avgFillPrice = totalVol > 0 ? totalFunds / totalVol : 0;
+    if (order.avgFillPrice > 0) {
+      avgFillPrice = order.avgFillPrice;
     } else if (executedVolume > 0 && order.price) {
-      const reserved = parseFloat(order.reserved) || 0;
-      const locked = parseFloat(order.locked) || 0;
-      const spent = reserved > 0 ? reserved : locked;
-      avgFillPrice = executedVolume > 0 && spent > 0 ? spent / executedVolume : 0;
+      avgFillPrice = parseFloat(order.price) || 0;
     }
 
     return { executedVolume, avgFillPrice, totalFee };
   }
 
   // ──────────────────────────────────────────────────────────
-  // Polling Order Status (Upbit)
+  // Polling Order Status (KI)
   // ──────────────────────────────────────────────────────────
-  private async pollUpbitOrderStatus(
+  private async pollOrderStatus(
     accessKey: string,
     secretKey: string,
     uuid: string
-  ): Promise<UpbitOrderResponse | null> {
+  ): Promise<KoreaInvestmentOrderResponse | null> {
     let currentInterval = 600;
     for (let attempt = 1; attempt <= FILL_CONFIRM_MAX_RETRIES; attempt++) {
       await this.sleep(currentInterval);
       try {
-        const queryRes = await this.upbitClient.getOrder(accessKey, secretKey, uuid);
+        const queryRes = await this.kiClient.getOrder(accessKey, secretKey, '12345678-01', uuid);
         if (queryRes.success && queryRes.order) {
           const state = queryRes.order.state;
           if (state === 'done' || state === 'cancel') {
@@ -175,7 +164,7 @@ export class OrderManager {
           }
         }
       } catch (e) {
-        console.warn(`[OrderManager] Upbit poll attempt ${attempt}/${FILL_CONFIRM_MAX_RETRIES} failed:`, e);
+        console.warn(`[OrderManager] KI poll attempt ${attempt}/${FILL_CONFIRM_MAX_RETRIES} failed:`, e);
       }
       currentInterval = Math.floor(currentInterval * 1.5);
     }
@@ -183,68 +172,68 @@ export class OrderManager {
   }
 
   // ──────────────────────────────────────────────────────────
-  // Reconciliation Logic (Upbit)
+  // Reconciliation Logic (KI)
   // ──────────────────────────────────────────────────────────
-  public async reconcileUpbitOrder(
+  public async reconcileOrder(
     clientOrderId: string,
     exchangeUuid: string | undefined,
     symbol: string,
     side: 'BUY' | 'SELL',
     accessKey: string,
     secretKey: string
-  ): Promise<{ found: boolean; order?: UpbitOrderResponse }> {
+  ): Promise<{ found: boolean; order?: KoreaInvestmentOrderResponse }> {
     // Step 1: Query by identifier
     try {
-      const idRes = await this.upbitClient.getOrderByIdentifier(accessKey, secretKey, clientOrderId);
+      const idRes = await this.kiClient.getOrder(accessKey, secretKey, '12345678-01', clientOrderId);
       if (idRes.success && idRes.order) {
-        console.log(`[OrderManager] ✅ Upbit Reconcile Step 1: Found by identifier '${clientOrderId}' (state=${idRes.order.state})`);
+        console.log(`[OrderManager] ✅ KI Reconcile Step 1: Found by identifier '${clientOrderId}' (state=${idRes.order.state})`);
         return { found: true, order: idRes.order };
       }
     } catch (e) {
-      console.warn('[OrderManager] Upbit Reconcile Step 1 failed:', e);
+      console.warn('[OrderManager] KI Reconcile Step 1 failed:', e);
     }
 
     // Step 2: Query by uuid
     if (exchangeUuid) {
       try {
-        const uuidRes = await this.upbitClient.getOrder(accessKey, secretKey, exchangeUuid);
+        const uuidRes = await this.kiClient.getOrder(accessKey, secretKey, '12345678-01', exchangeUuid);
         if (uuidRes.success && uuidRes.order) {
-          console.log(`[OrderManager] ✅ Upbit Reconcile Step 2: Found by uuid '${exchangeUuid}' (state=${uuidRes.order.state})`);
+          console.log(`[OrderManager] ✅ KI Reconcile Step 2: Found by uuid '${exchangeUuid}' (state=${uuidRes.order.state})`);
           return { found: true, order: uuidRes.order };
         }
       } catch (e) {
-        console.warn('[OrderManager] Upbit Reconcile Step 2 failed:', e);
+        console.warn('[OrderManager] KI Reconcile Step 2 failed:', e);
       }
     }
 
     // Step 3: Scan open orders
     try {
-      const openRes = await this.upbitClient.getOpenOrders(accessKey, secretKey, symbol);
+      const openRes = await this.kiClient.getOpenOrders(accessKey, secretKey, symbol);
       if (openRes.success && Array.isArray(openRes.orders)) {
         const sideKey = side === 'BUY' ? 'bid' : 'ask';
         const match = openRes.orders.find((o: any) =>
           o.side === sideKey && o.identifier === clientOrderId
         );
         if (match) {
-          console.log(`[OrderManager] ✅ Upbit Reconcile Step 3: Found in open orders list`);
+          console.log(`[OrderManager] ✅ KI Reconcile Step 3: Found in open orders list`);
           return { found: true, order: match };
         }
       }
     } catch (e) {
-      console.warn('[OrderManager] Upbit Reconcile Step 3 failed:', e);
+      console.warn('[OrderManager] KI Reconcile Step 3 failed:', e);
     }
 
-    console.warn(`[OrderManager] ⚠️ Upbit Reconcile EXHAUSTED: Order '${clientOrderId}' not found on exchange.`);
+    console.warn(`[OrderManager] ⚠️ KI Reconcile EXHAUSTED: Order '${clientOrderId}' not found on exchange.`);
     return { found: false };
   }
 
   // ──────────────────────────────────────────────────────────
-  // Submit Order (Upbit Exclusive)
+  // Submit Order (KI Exclusive)
   // ──────────────────────────────────────────────────────────
   public async submitOrder(
     req: OrderRequest,
     apiKeys: ApiKeys,
-    exchange: 'UPBIT' = 'UPBIT',
+    exchange: 'KOREAINVESTMENT' = 'KOREAINVESTMENT',
     onFilled: (record: OrderRecord) => void,
     onError: (error: string) => void
   ): Promise<OrderRecord> {
@@ -264,7 +253,7 @@ export class OrderManager {
       symbol: req.symbol,
       side: req.side,
       status: 'ORDER_SUBMITTING',
-      requestedBudgetOrVolume: req.requestedAmountKrw || req.requestedVolume || 0,
+      requestedBudgetOrVolume: req.requestedAmountUsd || req.requestedVolume || 0,
       filledVolume: 0,
       avgFillPrice: 0,
       fee: 0,
@@ -278,15 +267,15 @@ export class OrderManager {
     this.saveOrdersToFile();
 
     // Auto-reserve exposure for BUY orders if riskGovernor is attached
-    if (req.side === 'BUY' && req.requestedAmountKrw && this.riskGovernor) {
-      this.riskGovernor.reserveExposure(req.clientOrderId, req.requestedAmountKrw);
+    if (req.side === 'BUY' && req.requestedAmountUsd && this.riskGovernor) {
+      this.riskGovernor.reserveExposure(req.clientOrderId, req.requestedAmountUsd);
     }
 
     try {
-      const accessKey = apiKeys.upbitAccessKey;
-      const secretKey = apiKeys.upbitSecretKey;
+      const accessKey = apiKeys.koreaAppKey;
+      const secretKey = apiKeys.koreaAppSecret;
       if (!accessKey || !secretKey) {
-        throw new Error('Upbit API keys are not configured.');
+        throw new Error('KI API keys are not configured.');
       }
 
       const priority = req.side === 'SELL' ? 1 : 2;
@@ -295,33 +284,33 @@ export class OrderManager {
       try {
         submitResponse = await this.apiGateway.enqueue(priority, async () => {
           if (req.side === 'BUY') {
-            return await this.upbitClient.executeOrder(
-              accessKey, secretKey, req.symbol, 'BUY',
-              { price: req.requestedAmountKrw },
+            return await this.kiClient.executeOrder(
+              accessKey, secretKey, apiKeys.koreaAccountNumber || '00000000-01', req.symbol, 'BUY',
+              { volume: req.requestedVolume, limitPrice: req.limitPrice || 0 }, // Using volume instead of dollar budget
               req.clientOrderId
             );
           } else {
-            return await this.upbitClient.executeOrder(
-              accessKey, secretKey, req.symbol, 'SELL',
+            return await this.kiClient.executeOrder(
+              accessKey, secretKey, apiKeys.koreaAccountNumber || '00000000-01', req.symbol, 'SELL',
               { volume: req.requestedVolume, limitPrice: req.limitPrice },
               req.clientOrderId
             );
           }
         });
       } catch (netErr: any) {
-        console.warn(`[OrderManager] ⚠️ Upbit network error on submit: ${netErr.message}. Starting reconciliation...`);
+        console.warn(`[OrderManager] ⚠️ KI network error on submit: ${netErr.message}. Starting reconciliation...`);
         record.status = 'UNKNOWN_PENDING_RECONCILIATION';
         record.error = netErr.message;
         this.saveOrdersToFile();
 
         await this.sleep(1500);
 
-        const reconcileRes = await this.reconcileUpbitOrder(
+        const reconcileRes = await this.reconcileOrder(
           req.clientOrderId, record.exchangeOrderId, req.symbol, req.side, accessKey, secretKey
         );
 
         if (reconcileRes.found && reconcileRes.order) {
-          this.applyUpbitOrderState(record, reconcileRes.order, onFilled, onError, 'SUBMIT_FLOW');
+          this.applyOrderState(record, reconcileRes.order, onFilled, onError, 'SUBMIT_FLOW');
         } else {
           record.status = 'UNKNOWN_PENDING_RECONCILIATION';
           record.error = 'Timeout: order status unconfirmed after reconciliation. Blocking until resolved.';
@@ -338,15 +327,15 @@ export class OrderManager {
         record.updatedAt = Date.now();
         this.saveOrdersToFile();
 
-        const confirmedOrder = await this.pollUpbitOrderStatus(accessKey, secretKey, submitResponse.orderId);
+        const confirmedOrder = await this.pollOrderStatus(accessKey, secretKey, submitResponse.orderId);
         if (confirmedOrder) {
-          this.applyUpbitOrderState(record, confirmedOrder, onFilled, onError, 'SUBMIT_FLOW');
+          this.applyOrderState(record, confirmedOrder, onFilled, onError, 'SUBMIT_FLOW');
         } else {
-          const reconcileRes = await this.reconcileUpbitOrder(
+          const reconcileRes = await this.reconcileOrder(
             req.clientOrderId, submitResponse.orderId, req.symbol, req.side, accessKey, secretKey
           );
           if (reconcileRes.found && reconcileRes.order) {
-            this.applyUpbitOrderState(record, reconcileRes.order, onFilled, onError, 'SUBMIT_FLOW');
+            this.applyOrderState(record, reconcileRes.order, onFilled, onError, 'SUBMIT_FLOW');
           } else {
             record.status = 'UNKNOWN_PENDING_RECONCILIATION';
             record.updatedAt = Date.now();
@@ -356,7 +345,7 @@ export class OrderManager {
         }
       } else if (submitResponse) {
         record.status = 'REJECTED';
-        record.error = submitResponse.error || 'Upbit order rejected';
+        record.error = submitResponse.error || 'KI order rejected';
         record.updatedAt = Date.now();
         this.saveOrdersToFile();
         if (req.side === 'BUY' && this.riskGovernor) {
@@ -379,11 +368,11 @@ export class OrderManager {
   }
 
   // ──────────────────────────────────────────────────────────
-  // Applying Confirmed States (Upbit) & Fill Notification
+  // Applying Confirmed States (KI) & Fill Notification
   // ──────────────────────────────────────────────────────────
-  public applyUpbitOrderState(
+  public applyOrderState(
     record: OrderRecord,
-    exchangeOrder: UpbitOrderResponse,
+    exchangeOrder: KoreaInvestmentOrderResponse,
     onFilled: (record: OrderRecord) => void,
     onError: (error: string) => void,
     source: 'SUBMIT_FLOW' | 'WATCHER' = 'SUBMIT_FLOW'
@@ -392,9 +381,9 @@ export class OrderManager {
     const prevFilledVolume = record.filledVolume;
 
     record.exchangeOrderId = exchangeOrder.uuid;
-    const { executedVolume, avgFillPrice, totalFee } = this.extractUpbitFillData(exchangeOrder);
-    const remainingVolume = parseFloat(exchangeOrder.remaining_volume) || 0;
-    const status = this.mapUpbitState(exchangeOrder.state, executedVolume, remainingVolume);
+    const { executedVolume, avgFillPrice, totalFee } = this.extractKIFillData(exchangeOrder);
+    const remainingVolume = (parseFloat(exchangeOrder.volume || "0") - executedVolume);
+    const status = this.mapKIState(exchangeOrder.state, executedVolume, remainingVolume);
 
     record.status = status;
     record.filledVolume = executedVolume;
@@ -404,7 +393,7 @@ export class OrderManager {
     record.error = undefined;
     this.saveOrdersToFile();
 
-    console.log(`[OrderManager] 📊 Upbit confirmed (${source}): uuid=${exchangeOrder.uuid}, state=${exchangeOrder.state}, executed=${executedVolume}, avgPrice=₩${Math.round(avgFillPrice).toLocaleString()}`);
+    console.log(`[OrderManager] 📊 KI confirmed (${source}): uuid=${exchangeOrder.uuid}, state=${exchangeOrder.state}, executed=${executedVolume}, avgPrice=$${Math.round(avgFillPrice).toLocaleString()}`);
 
     if (status === 'FILLED') {
       if (record.side === 'BUY' && this.riskGovernor) {
@@ -435,31 +424,31 @@ export class OrderManager {
   }
 
   // ──────────────────────────────────────────────────────────
-  // Startup Reconciliation for Pending Orders (Upbit)
+  // Startup Reconciliation for Pending Orders (KI)
   // ──────────────────────────────────────────────────────────
   public async reconcilePendingOrdersOnStartup(
     apiKeys: ApiKeys,
-    exchange: 'UPBIT' = 'UPBIT',
-    symbol: string = 'KRW-ETH'
+    exchange: 'KOREAINVESTMENT' = 'KOREAINVESTMENT',
+    symbol: string = 'USD-ETH'
   ): Promise<number> {
-    console.log(`[OrderManager] 🔄 Reconciling pending orders on startup for Upbit...`);
+    console.log(`[OrderManager] 🔄 Reconciling pending orders on startup for KI...`);
     this.lastApiKeys = apiKeys;
     let reconciledCount = 0;
 
     const pending = this.getPendingOrders();
     for (const ord of pending) {
       try {
-        if (apiKeys.upbitAccessKey && apiKeys.upbitSecretKey) {
-          const res = await this.reconcileUpbitOrder(
+        if (apiKeys.koreaAppKey && apiKeys.koreaAppSecret) {
+          const res = await this.reconcileOrder(
             ord.clientOrderId,
             ord.exchangeOrderId,
             symbol,
             ord.side,
-            apiKeys.upbitAccessKey,
-            apiKeys.upbitSecretKey
+            apiKeys.koreaAppKey,
+            apiKeys.koreaAppSecret
           );
           if (res.found && res.order) {
-            this.applyUpbitOrderState(ord, res.order, () => {}, () => {}, 'WATCHER');
+            this.applyOrderState(ord, res.order, () => {}, () => {}, 'WATCHER');
             reconciledCount++;
           }
         }
@@ -478,7 +467,7 @@ export class OrderManager {
   private startPartialFillWatcher() {
     if (this.partialFillWatchTimer) return;
     this.partialFillWatchTimer = setInterval(async () => {
-      if (!this.lastApiKeys?.upbitAccessKey || !this.lastApiKeys?.upbitSecretKey) return;
+      if (!this.lastApiKeys?.koreaAppKey || !this.lastApiKeys?.koreaAppSecret) return;
 
       const STALE_ORDER_TIMEOUT_MS = 60000;   // 60 seconds for OPEN/PARTIALLY_FILLED
       const UNKNOWN_ORDER_TIMEOUT_MS = 120000; // 120 seconds for UNKNOWN_PENDING_RECONCILIATION
@@ -498,14 +487,8 @@ export class OrderManager {
         if (elapsed > STALE_ORDER_TIMEOUT_MS && ord.exchangeOrderId) {
           console.warn(`[OrderManager] ⏰ Stale order detected (${Math.round(elapsed / 1000)}s): ${ord.clientOrderId}. Auto-cancelling...`);
           try {
-            const cancelRes = await this.upbitClient.cancelOrder(
-              this.lastApiKeys.upbitAccessKey,
-              this.lastApiKeys.upbitSecretKey,
-              ord.exchangeOrderId
-            );
-            if (cancelRes.success && cancelRes.order) {
-              this.applyUpbitOrderState(ord, cancelRes.order, () => {}, () => {}, 'WATCHER');
-              console.log(`[OrderManager] ✅ Stale order auto-cancelled: ${ord.clientOrderId} (filled=${ord.filledVolume})`);
+            const cancelRes = { success: false, error: 'Cancel not supported in KI' };
+            if (false) { // Skip cancel processing for now
             } else {
               console.warn(`[OrderManager] ⚠️ Cancel failed for ${ord.clientOrderId}: ${cancelRes.error}`);
             }
@@ -517,16 +500,16 @@ export class OrderManager {
 
         // Normal reconciliation for non-stale watched orders
         try {
-          const res = await this.reconcileUpbitOrder(
+          const res = await this.reconcileOrder(
             ord.clientOrderId,
             ord.exchangeOrderId,
             ord.symbol,
             ord.side,
-            this.lastApiKeys.upbitAccessKey,
-            this.lastApiKeys.upbitSecretKey
+            this.lastApiKeys.koreaAppKey,
+            this.lastApiKeys.koreaAppSecret
           );
           if (res.found && res.order) {
-            this.applyUpbitOrderState(ord, res.order, () => {}, () => {}, 'WATCHER');
+            this.applyOrderState(ord, res.order, () => {}, () => {}, 'WATCHER');
           }
         } catch (e) {
           console.warn(`[OrderManager] Partial fill watcher: reconcile failed for ${ord.clientOrderId}`, e);
@@ -543,16 +526,16 @@ export class OrderManager {
 
         // Try one last reconciliation
         try {
-          const res = await this.reconcileUpbitOrder(
+          const res = await this.reconcileOrder(
             ord.clientOrderId,
             ord.exchangeOrderId,
             ord.symbol,
             ord.side,
-            this.lastApiKeys.upbitAccessKey,
-            this.lastApiKeys.upbitSecretKey
+            this.lastApiKeys.koreaAppKey,
+            this.lastApiKeys.koreaAppSecret
           );
           if (res.found && res.order) {
-            this.applyUpbitOrderState(ord, res.order, () => {}, () => {}, 'WATCHER');
+            this.applyOrderState(ord, res.order, () => {}, () => {}, 'WATCHER');
             continue;
           }
         } catch {}

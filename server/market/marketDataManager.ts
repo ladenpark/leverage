@@ -1,4 +1,4 @@
-import { UpbitClient, UpbitTickerData } from '../exchanges/upbit';
+import { KoreaInvestmentClient, KoreaInvestmentTickerData } from '../exchanges/koreainvestment';
 import { MarketDataState, PricePoint, ExchangeType } from '../types/trading';
 
 export interface TickRecord {
@@ -19,7 +19,7 @@ export interface CandleRecord {
 export class MarketDataManager {
   private exchange: ExchangeType;
   private symbol: string;
-  private upbitClient: UpbitClient;
+  private kiClient: KoreaInvestmentClient;
 
   // Connection & Watchdog State
   public marketState: MarketDataState = 'DISCONNECTED';
@@ -44,14 +44,14 @@ export class MarketDataManager {
   private onStateChangeCallback?: (state: MarketDataState) => void;
 
   constructor(
-    exchange: ExchangeType = 'UPBIT',
-    symbol: string = 'KRW-ETH',
+    exchange: ExchangeType = 'KOREAINVESTMENT',
+    symbol: string = 'TQQQ',
     onTick?: (price: number, timestamp: number) => void,
     onStateChange?: (state: MarketDataState) => void
   ) {
     this.exchange = exchange;
     this.symbol = symbol;
-    this.upbitClient = new UpbitClient();
+    this.kiClient = new KoreaInvestmentClient();
     this.onTickCallback = onTick;
     this.onStateChangeCallback = onStateChange;
 
@@ -69,12 +69,12 @@ export class MarketDataManager {
   }
 
   public startStream() {
-    this.upbitClient.unsubscribe();
+    this.kiClient.unsubscribe();
     this.setMarketState('RECONNECTING');
 
-    this.upbitClient.subscribeTicker(this.symbol, (ticker: UpbitTickerData) => {
+    this.kiClient.subscribeTicker(this.symbol, (ticker: KoreaInvestmentTickerData) => {
       this.handleTick(ticker.price, ticker.timestamp);
-    });
+    }, '', '');
   }
 
   public handleTick(price: number, timestamp: number) {
@@ -121,7 +121,7 @@ export class MarketDataManager {
       // 1. If no WebSocket tick received for >8s, poll REST ticker as fallback heartbeat
       if (elapsed > 8000) {
         try {
-          const restTicker = await this.upbitClient.fetchTicker(this.symbol);
+          const restTicker = await this.kiClient.fetchTicker(this.symbol, '', '');
           if (restTicker) {
             this.handleTick(restTicker.price, restTicker.timestamp);
           }
@@ -134,7 +134,7 @@ export class MarketDataManager {
           console.warn(`[MarketDataManager] ⚠️ No ticks received for >${this.staleThresholdMs / 1000}s. Setting market state to STALE.`);
           this.setMarketState('STALE');
         }
-        this.upbitClient.reconnect();
+        this.kiClient.reconnect('', '');
       }
     }, 3000);
   }
@@ -148,6 +148,6 @@ export class MarketDataManager {
 
   public destroy() {
     if (this.watchdogTimer) clearInterval(this.watchdogTimer);
-    this.upbitClient.unsubscribe();
+    this.kiClient.unsubscribe();
   }
 }

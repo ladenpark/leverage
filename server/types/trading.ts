@@ -2,7 +2,7 @@
  * Comprehensive Domain Types & State Models for Quantitative Trading Engine
  */
 
-export type ExchangeType = 'UPBIT';
+export type ExchangeType = 'KOREAINVESTMENT';
 
 export type SignalType = 
   | 'ENTRY_BUY'
@@ -73,7 +73,7 @@ export const PROTECTIVE_SELL_SIGNALS: SignalType[] = [
 export interface ExposureReservation {
   id: string;
   clientOrderId: string;
-  amountKrw: number;
+  amountUsd: number;
   createdAt: number;
   status: 'RESERVED' | 'COMMITTED' | 'RELEASED';
 }
@@ -92,8 +92,8 @@ export interface OrderRequest {
   signalType?: SignalType;
   symbol: string;
   side: OrderSide;
-  requestedAmountKrw?: number; // for Market BUY on Upbit
-  requestedVolume?: number; // for Market SELL on Upbit
+  requestedAmountUsd?: number; // for Market BUY
+  requestedVolume?: number; // for Market SELL
   limitPrice?: number; // Safety limit price for SELL to prevent slippage
   reason: string;
   createdAt: number;
@@ -144,7 +144,7 @@ export interface PositionSnapshot {
   initialStopPrice: number | null;
   initialBaseline: number | null;
   initialBand: number | null;
-  totalCostKrw: number;
+  totalCostUsd: number;
   realizedPnl: number;
   unrealizedPnl: number;
   unrealizedPnlPercent: number;
@@ -182,19 +182,19 @@ export type MarketDataState =
   | 'RECONNECTING';
 
 export interface ExposureLimits {
-  totalCapitalKrw: number;
-  maxExposureRatio: number; // 0.0 ~ 1.0 (e.g. 0.85 = Max 85% in coin)
-  maxPositionAmountKrw: number;
-  currentExposureKrw: number;
-  pendingExposureKrw: number;
-  remainingAllowableExposureKrw: number;
+  totalCapitalUsd: number;
+  maxExposureRatio: number; // 0.0 ~ 1.0 (e.g. 0.85 = Max 85% in stock)
+  maxPositionAmountUsd: number;
+  currentExposureUsd: number;
+  pendingExposureUsd: number;
+  remainingAllowableExposureUsd: number;
 }
 
 export interface NextOrderItem {
   category: 'DIP' | 'BREAKOUT' | 'DCA' | 'PYRAMID' | 'COMPLETED';
   categoryLabel: string;
   type: string;
-  budgetKrw: number;
+  budgetUsd: number;
   unitPercent: number;
   scaleMultiplier: number;
   targetPriceLabel: string;
@@ -203,7 +203,7 @@ export interface NextOrderItem {
 
 export interface NextOrderInfo {
   type: string;
-  budgetKrw: number;
+  budgetUsd: number;
   unitPercent: number;
   scaleMultiplier: number;
   targetPriceLabel: string;
@@ -278,11 +278,12 @@ export interface BotParams {
 }
 
 export interface ApiKeys {
-  upbitAccessKey?: string;
-  upbitSecretKey?: string;
+  koreaAppKey?: string;
+  koreaAppSecret?: string;
+  koreaAccountNumber?: string; // e.g. "12345678-01"
 }
 
 export interface MaskedApiKeys {
-  hasUpbitKeys: boolean;
-  upbitAccessMasked?: string;
+  hasKoreaKeys: boolean;
+  koreaAppKeyMasked?: string;
 }
